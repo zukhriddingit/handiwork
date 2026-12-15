@@ -19,7 +19,7 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 - **Esc** cancels a plan;
 - a step it recognizes as sending, paying or deleting waits for you to press **Space**.
 
-> **Alpha.** Handiwork runs on macOS 15 or later on Apple silicon, and you build it from source with one command. Read [Limits](#limits) before you let it near anything important.
+> **[v0.1.0 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.0).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
 
 ## Install
 
@@ -47,7 +47,7 @@ You need:
 
 To update, `git pull` and run `./install.sh` again. If the app changed, macOS asks for the permissions again; a free local signing certificate avoids that (see [CONTRIBUTING.md](CONTRIBUTING.md#keeping-permissions-across-rebuilds)).
 
-> Handiwork is built and signed on your own Mac, not downloaded as an app, so Gatekeeper has nothing to block. The catch: a rebuild that changes the app makes macOS ask for the permissions again.
+Open a new Terminal window if the installer updated your shell settings. Run `handiwork status` to check that the app and core are connected, then `handiwork doctor` to check the two permissions. The installer builds and signs the app locally. There is no notarized app download for this alpha.
 
 ## Use it
 
@@ -190,6 +190,7 @@ Of arm C's 78 replays, 59 made **no model call**, and the other 19 were repaired
 
 - **macOS 15+ on Apple silicon only.** Built from source; there is no signed download yet.
 - **Tested mostly in a macOS VM** on one display. Multiple displays, Stage Manager and full-screen Spaces have had little real use.
+- **Learning can fail before a skill is saved.** In eight fresh trials of the Shotcut task across development builds, three learned a verified skill. Four stopped at an unreadable Export button and one stopped after repeated clicks were proposed. All nine replays of the three saved skills passed, eight without a model call. The [demo](docs/img/shotcut-demo.mp4) shows an earlier successful run.
 - **Deciding what counts as destructive is English-only.** On a Mac or a website in another language, a "Löschen" button is not recognized as delete. Keep Autopilot off there.
 - **Apps with poor accessibility support** are harder: canvases, games, some Electron apps. Handiwork falls back to the image fingerprint and stored position, and repairs with the model more often.
 - **A skill replays what it learned,** so check what it did the first few times. `handiwork skills rm ID` deletes one that learned the wrong thing.

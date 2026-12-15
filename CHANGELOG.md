@@ -2,9 +2,9 @@
 
 All notable changes to Handiwork. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-15
 
-The first public release, after PHANTOM, the course project it began as.
+The first public alpha of Handiwork, which began as the PHANTOM course project. Build it from source on an Apple silicon Mac running macOS 15 or later.
 
 The repository first went public on 2026-12-11 as "Deftly" and was renamed to Handiwork the same day, before any release; GitHub redirects the old URLs. If you installed it under the old name, run `deftly uninstall --purge` and `uv tool uninstall deftly-core` first, then install Handiwork and replace the `deftly@deftly` plugin with `handiwork@handiwork`.
 
@@ -30,3 +30,9 @@ The repository first went public on 2026-12-11 as "Deftly" and was renamed to Ha
 
 ### Fixed
 - Accessibility walks skip off-screen panels before reading their children to avoid a Shotcut crash. The VM benchmark also sets aside Shotcut’s crash history during a run and restores it on undo.
+
+### Known limitations
+- Teaching a new task can fail. In eight fresh Shotcut trials across development builds, three produced a verified skill. All nine subsequent replays passed. One needed a model call for repair.
+- If a notification covers a target, Handiwork can stop before clicking. Interrupting a drag may leave a partial edit in the target app.
+
+[0.1.0]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.0
