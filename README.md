@@ -93,6 +93,8 @@ From then on, the task replays with no model call, even with no model set up. Ty
 
 **Replay in This App…** lists tasks saved for the app you are using. With the target window in front, open Handiwork’s menu and choose this command. Select a saved task for the current app. Check the numbered plan and press **Space** to approve or **Esc** to cancel. This route uses saved values, keeps model repair off and asks for approval even if Autopilot is on. If you cannot see the command, check `handiwork doctor` or use `handiwork replay` from Terminal.
 
+If Terminal cannot tell which copy of an app owns the window, bring your intended window forward and use **Replay in This App…**. For apps such as Shotcut that run a launcher and a separate editor, the installed command can bring the editor forward when it is the only process with a visible window.
+
 **Quick Prompt** (**⌃⌥Space**) asks Handiwork to do something in the app in front of you.
 
 ### The `handiwork` command

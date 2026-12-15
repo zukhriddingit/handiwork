@@ -12,6 +12,13 @@ case .invalid(let why):
     exit(2)
 case .selftest:
     exit(CLI.selftest())
+case .prepareReplayApp(let id):
+    switch await ReplayActivation.prepare(bundleID: id) {
+    case .standard: print("standard")
+    case .ready: print("ready")
+    case .ambiguous: exit(1)
+    }
+    exit(0)
 case .emitFixtures(let dir):
     exit(CLI.emitFixtures(to: dir))
 case .dumpObservation(let options):

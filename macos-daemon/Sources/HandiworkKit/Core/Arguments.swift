@@ -29,6 +29,7 @@ public enum DaemonArguments {
     public enum Mode: Sendable, Equatable {
         case agent(headless: Bool)
         case selftest
+        case prepareReplayApp(String)
         case emitFixtures(String)
         case dumpObservation(DumpOptions)
         /// Diagnostics: what the typing and click checks read, with AX error codes and timings.
@@ -42,6 +43,7 @@ public enum DaemonArguments {
       (no flags)            run the menu-bar agent
       --no-overlay          run headless: no panels, no status item
       --selftest            print permissions, screens and hotkeys as JSON, exit 0
+      --prepare-replay-app ID  focus a unique editor child when its launcher shares the bundle ID
       --emit-fixtures DIR   write one example JSON per outgoing message type, exit 0
       --dump-observation    print one observation envelope, exit 0 (read-only by default)
         --bundle ID | --pid N   inspect this app instead of the frontmost one (not brought to front)
@@ -58,6 +60,13 @@ public enum DaemonArguments {
     """
 
     public static func parse(_ args: [String]) -> Mode {
+        if args.dropFirst().first == "--prepare-replay-app" {
+            guard args.count == 3, !args[2].isEmpty, !args[2].hasPrefix("-"),
+                  !args[2].contains(where: { $0.isWhitespace }) else {
+                return .invalid("--prepare-replay-app takes one bundle ID")
+            }
+            return .prepareReplayApp(args[2])
+        }
         var it = args.dropFirst().makeIterator()
         var mode: Mode = .agent(headless: false)
         var dump = DumpOptions()

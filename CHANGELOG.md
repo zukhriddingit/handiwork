@@ -8,6 +8,9 @@ All notable changes to Handiwork. The format follows [Keep a Changelog](https://
 - **Replay in This App…** now asks the local core for just the current app’s task summaries. Opening the menu no longer has to load the names and metadata of recordings in every other app. Selection still checks the app and recording again before showing the approval preview.
 - `GET /api/skills` accepts an optional exact `bundle_id` filter. It works with `summary` and `skill_id`. Existing callers that omit it still receive results across apps.
 
+### Fixed
+- Replaying a saved task from Terminal could bring Shotcut’s windowless launcher forward and stop with `MISSING_AX_TREE`. The installed CLI now checks for a single editor window owner when a launcher and its child share the same application executable. Ambiguous matches stop before a run starts.
+
 ### Added
 - Run `uv run python tools/bench_library.py` in `agent-core` to compare both lookup paths offline. It uses synthetic tasks in an in-memory database.
 

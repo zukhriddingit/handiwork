@@ -10,6 +10,12 @@ from handiwork_core import cli, paths
 from handiwork_core.contracts import RunRequest
 
 
+@pytest.fixture(autouse=True)
+def isolated_app(monkeypatch, tmp_path):
+    # A developer may already have a real installed app with a native helper.
+    monkeypatch.setenv("HANDIWORK_APP", str(tmp_path / "Handiwork.app"))
+
+
 @pytest.fixture
 def env(tmp_path):
     return {
@@ -766,6 +772,45 @@ def test_replay_missing_app_never_starts_a_run(monkeypatch, terminal, capsys):
     monkeypatch.setattr("builtins.input", lambda question: "1")
     assert cli.main(["replay"]) == 1
     assert "No task was started" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("decision", ["standard", "ready", "ambiguous", "error", "timeout"])
+def test_installed_replay_verifies_the_editor_before_posting(monkeypatch, env, decision, capsys):
+    target = "com.example.Editor"
+    helper = cli.app_path(env) / "Contents" / "MacOS" / cli.EXECUTABLE
+    helper.parent.mkdir(parents=True)
+    helper.touch()
+    launches = []
+
+    def launch(argv, check, timeout):
+        assert check and 0 < timeout <= 10
+        launches.append(argv)
+        if decision == "error":
+            raise cli.subprocess.CalledProcessError(1, argv)
+        if decision == "timeout":
+            raise cli.subprocess.TimeoutExpired(argv, timeout)
+        return Done(stdout=decision + "\n")
+
+    monkeypatch.setattr(cli, "run", launch)
+    core = FakeCore(
+        {
+            ("GET", "/api/skills"): [{"skill_id": "cut", "name": "Split", "bundle_id": target}],
+            ("POST", "/api/runs"): {"run_id": "replay"},
+            ("GET", "/api/runs/replay"): {"ok": True, "steps": [], "telemetry": {}},
+        }
+    )
+    monkeypatch.setattr(cli, "request", core)
+    status = cli.cmd_run(run_args(skill="cut", ask=True, no_repair=True), env)
+    assert launches[0] == [str(helper), "--prepare-replay-app", target]
+    assert launches[1:] == ([["/usr/bin/open", "-b", target]] if decision == "standard" else [])
+    posts = [body for method, _, body in core.calls if method == "POST"]
+    if decision in {"ready", "standard"}:
+        assert status == 0 and len(posts) == 1
+        assert posts[0]["bundle_id"] == target and posts[0]["skill_id"] == "cut"
+        assert posts[0]["autopilot"] is False and posts[0]["allow_heal"] is False
+    else:
+        assert status == 1 and not posts
+        assert "No task was started" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("saved", [None, "local", "anthropic", "openai", "none"])
