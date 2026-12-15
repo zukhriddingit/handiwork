@@ -2,6 +2,14 @@
 
 All notable changes to Handiwork. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- **Replay in This App…** lets you select a saved task for the frontmost app from Handiwork’s menu. It uses the saved values, disables model repair and waits for Space before acting.
+
+### Fixed
+- The “Skill ready” notice clears after two seconds or when the next plan opens. It no longer leaves the app looking busy after you stop recording.
+
 ## [0.1.2] - 2026-12-15
 
 ### Added

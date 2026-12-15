@@ -56,6 +56,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     var onQuickPrompt: (() -> Void)?
 
     private let shortcuts: HotkeySettings
+    private let library = ReplayLibrary()
+    private var loadingReplays = false
 
     init(core: DaemonCore, shortcuts: HotkeySettings, button: NSButton, menu: NSMenu) {
         self.button = button
@@ -129,6 +131,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let rec = NSMenuItem(title: recordTitle + (shortcuts.record.map { " (\($0.label))" } ?? ""), action: #selector(toggleRecording), keyEquivalent: "")
         rec.target = self
         menu.addItem(rec)
+        if readyForReplay && !loadingReplays {
+            let replay = NSMenuItem(title: "Replay in This App…", action: #selector(chooseReplay), keyEquivalent: "")
+            replay.target = self
+            menu.addItem(replay)
+        }
         let prompt = NSMenuItem(title: "Quick Prompt" + (shortcuts.prompt.map { " (\($0.label))" } ?? ""), action: #selector(quickPrompt), keyEquivalent: "")
         prompt.target = self
         menu.addItem(prompt)
@@ -162,6 +169,73 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func toggleRecording() {
         core?.toggleRecordingFromUser()
+    }
+
+    private var readyForReplay: Bool {
+        guard let core else { return false }
+        return core.isConnected && core.accessibilityGranted && core.screenRecordingGranted
+            && !core.isRecording && !core.isPreviewing && core.executingPlanID == nil
+    }
+
+    private func current(_ app: NSRunningApplication) -> Bool {
+        readyForReplay && !app.isTerminated && app.isActive
+            && NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+    }
+
+    private func replayMenu(_ message: String, app: NSRunningApplication? = nil, choices: [SavedReplay] = []) {
+        guard button.window != nil else { return }
+        let popup = NSMenu()
+        popup.autoenablesItems = false
+        popup.addItem(withTitle: message, action: nil, keyEquivalent: "").isEnabled = false
+        if !choices.isEmpty { popup.addItem(.separator()) }
+        for choice in choices {
+            let item = popup.addItem(withTitle: choice.title, action: #selector(selectReplay(_:)), keyEquivalent: "")
+            item.target = self
+            if let app { item.representedObject = (choice, app) }
+            item.isEnabled = choice.canReplay
+            if !choice.canReplay { item.toolTip = "Choose a recording with 1–50 steps." }
+        }
+        popup.addItem(.separator())
+        popup.addItem(withTitle: "Cancel", action: #selector(dismissReplay), keyEquivalent: "").target = self
+        popup.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY), in: button)
+    }
+
+    @objc private func dismissReplay() {}
+
+    @objc private func chooseReplay() {
+        guard !loadingReplays, readyForReplay,
+              let app = NSWorkspace.shared.frontmostApplication,
+              let bundle = app.bundleIdentifier else { return }
+        loadingReplays = true
+        Task { @MainActor in
+            defer { loadingReplays = false }
+            do {
+                let choices = try await library.list(for: bundle)
+                guard current(app) else { return }
+                let name = app.localizedName ?? bundle
+                replayMenu(choices.isEmpty
+                    ? "No tasks for \(name). Use Start Recording to teach one."
+                    : "\(name) · Choose a task to preview", app: app, choices: choices)
+            } catch {
+                if current(app) { replayMenu("Could not load tasks. Check the Handiwork core.") }
+            }
+        }
+    }
+
+    @objc private func selectReplay(_ item: NSMenuItem) {
+        guard let (choice, app) = item.representedObject as? (SavedReplay, NSRunningApplication),
+              choice.bundleID == app.bundleIdentifier, current(app) else { return }
+        Task { @MainActor in
+            do {
+                try await library.start(choice) { self.current(app) }
+            } catch ReplayLibrary.Failure.changed {
+                if current(app) { replayMenu("The task changed. Choose it again.") }
+            } catch ReplayLibrary.Failure.busy {
+                if current(app) { replayMenu("Finish the current task before starting another.") }
+            } catch {
+                if current(app) { replayMenu("Could not confirm the replay. Check Handiwork status.") }
+            }
+        }
     }
 
     @objc private func quickPrompt() {
