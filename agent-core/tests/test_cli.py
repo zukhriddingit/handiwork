@@ -338,10 +338,54 @@ def test_replay_cannot_fall_back_to_learning_a_deleted_task(monkeypatch, termina
     assert len(core.calls) == 2
 
 
+def assert_first_replay(output):
+    instructions = [
+        "enter 85 before recording",
+        "Option-Shift-R",
+        "REC",
+        "×, 0",
+        "68",
+        "Option-Shift-R again",
+        "120",
+        "Replay in This App…",
+        "five-step",
+        "Space",
+        "Esc",
+        "96",
+        "`handiwork replay`",
+    ]
+    position = 0
+    for text in instructions:
+        position = output.index(text, position) + len(text)
+
+
+@pytest.mark.parametrize("permissions", ["ready", "timeout", "skipped"])
+def test_setup_recommends_the_menu_only_after_permissions(env, monkeypatch, capsys, permissions):
+    cli.app_path(env).mkdir(parents=True)
+    for name in ("configure_model", "set_autopilot", "install_agents", "start_app"):
+        monkeypatch.setattr(cli, name, Mock())
+    monkeypatch.setattr(cli, "autopilot_allowed", lambda env: False)
+    monkeypatch.setattr(cli, "ask_yes", lambda *args, **kwargs: False)
+    monkeypatch.setattr(cli, "start_core", lambda env: True)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    check = Mock(return_value=permissions == "ready")
+    if permissions == "skipped":
+        check.side_effect = KeyboardInterrupt
+    monkeypatch.setattr(cli, "wait_for_permissions", check)
+    assert cli.cmd_setup(None, env) == 0
+    output = capsys.readouterr().out
+    if permissions == "ready":
+        assert_first_replay(output)
+        assert "Finish setup before recording" not in output
+    else:
+        assert "Finish setup before recording" in output and "handiwork doctor" in output
+        assert "Option-Shift-R" not in output and "Replay in This App" not in output
+
+
 def test_replay_explains_how_to_teach_if_empty(monkeypatch, terminal, capsys):
     monkeypatch.setattr(cli, "request", FakeCore({("GET", "/api/skills"): []}))
     assert cli.main(["replay"]) == 0
-    assert "Option-Shift-R" in capsys.readouterr().out
+    assert_first_replay(capsys.readouterr().out)
 
 
 @pytest.mark.parametrize("stream", ["stdin", "stdout"])

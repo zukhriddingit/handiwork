@@ -1,7 +1,7 @@
 {
   "name": "handiwork",
   "displayName": "Handiwork",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Let Claude Code do tasks in native macOS apps with Handiwork: learn a GUI task once, replay it with zero model calls, repair it when the app changes.",
   "author": { "name": "Handiwork contributors" },
   "repository": "https://github.com/zukhriddingit/handiwork",

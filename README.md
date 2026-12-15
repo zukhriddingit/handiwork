@@ -19,7 +19,7 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 - **Esc** cancels a plan;
 - a step it recognizes as sending, paying or deleting waits for you to press **Space**.
 
-> **[v0.1.3 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.3).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
+> **[v0.1.4 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.4).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
 
 ## Install
 
@@ -72,7 +72,7 @@ handiwork run "Turn on Dark Mode" --app "System Settings"
 
 **Try a 20% discount in Calculator.** Choose **None** for the model during setup. Open Calculator in Basic mode and enter `85` before recording. Leave Autopilot off.
 
-1. Press **Option + Shift + R** and wait for **REC**. Click **×**, **0**, the decimal point, **8**, then **=**. The result should be **68**. Press **Option + Shift + R** again to stop.
+1. Press **Option + Shift + R** and wait for **REC**. Click **×**, **0**, the decimal separator, **8**, then **=**. The result should be **68**. Press **Option + Shift + R** again to stop.
 2. Clear Calculator and enter `120`. Keep Calculator in front. Open the Handiwork menu, choose **Replay in This App…**, then select the five-step recording.
 3. Check the plan shown over Calculator. Press **Space** to approve or **Esc** to cancel. Keep your hands off the mouse while it runs.
 4. Look for **96**. You supplied a new price. Handiwork repeated just the multiplication because you entered the first price before starting the recording.
