@@ -194,11 +194,12 @@ class HandiworkClient:
     async def start_run(self, body, timeout=None):
         return (await self.request("POST", "/api/runs", json=body, accept=(202,), timeout=timeout))[1]
 
-    async def get_run(self, run_id, timeout=None):
+    async def get_run(self, run_id, timeout=None, *, wait_ms: int = 0):
         # Quote the id whole: a "/" or ".." in it must not reach another route.
-        return await self.request(
-            "GET", f"/api/runs/{quote(run_id, safe='')}", accept=(200, 202), timeout=timeout
-        )
+        path = f"/api/runs/{quote(run_id, safe='')}"
+        if wait_ms:
+            path += f"?wait_ms={wait_ms}"
+        return await self.request("GET", path, accept=(200, 202), timeout=timeout)
 
     async def abort_run(self, run_id):
         return (await self.request("POST", f"/api/runs/{quote(run_id, safe='')}/abort", accept=(202,)))[1]

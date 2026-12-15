@@ -552,3 +552,45 @@ def test_a_question_with_no_terminal_says_what_it_decided(monkeypatch, capsys):
     assert "Remove it? no (no terminal to answer in" in capsys.readouterr().out
     assert cli.cmd_uninstall(cli.parser().parse_args(["uninstall", "--purge"])) == 1
     assert "Stop Handiwork and remove the app" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("elapsed", "expected"), [(0.0, [0.5]), (0.125, [0.375]), (0.5, [])])
+def test_completion_wait_uses_only_the_remaining_poll_interval(monkeypatch, elapsed, expected):
+    # An older core returns immediately. A newer core can wait, without an extra sleep.
+    now = [0.0]
+    sleeps = []
+    requests = []
+
+    def poll(method, path, env):
+        requests.append(path)
+        now[0] += elapsed
+        return {"status": "running"} if len(requests) == 1 else {"ok": True}
+
+    monkeypatch.setattr(cli, "request", poll)
+    result = cli.follow_run("active", clock=lambda: now[0], sleep=sleeps.append)
+    assert result["ok"]
+    assert requests == ["/api/runs/active?wait_ms=500"] * 2
+    assert sleeps == expected
+
+
+def test_completion_wait_respects_a_short_deadline_then_collects_the_abort(monkeypatch):
+    now = [0.0]
+    calls = []
+
+    def fetch(method, path, env):
+        calls.append((method, path))
+        if len(calls) == 1:
+            now[0] += 0.125
+            return {"status": "running"}
+        if method == "POST":
+            return {"abort_requested": True}
+        return {"ok": False, "error": "CALLER_ABORT"}
+
+    monkeypatch.setattr(cli, "request", fetch)
+    result = cli.follow_run("limited", timeout=0.125, clock=lambda: now[0], sleep=pytest.fail)
+    assert result["error"] == "CALLER_ABORT"
+    assert calls == [
+        ("GET", "/api/runs/limited?wait_ms=125"),
+        ("POST", "/api/runs/limited/abort"),
+        ("GET", "/api/runs/limited?wait_ms=500"),
+    ]

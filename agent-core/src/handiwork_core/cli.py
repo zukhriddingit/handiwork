@@ -996,7 +996,10 @@ def follow_run(run_id, env=None, poll=0.5, timeout=600.0, clock=time.monotonic, 
     aborted = False
     while True:
         try:
-            state = request("GET", f"/api/runs/{run_id}", env)
+            start = clock()
+            interval = poll if aborted else min(poll, max(0.0, deadline - start))
+            wait = min(interval, 0.5)
+            state = request("GET", f"/api/runs/{run_id}?wait_ms={int(wait * 1000)}", env)
             if state.get("status") != "running":
                 return state
             if state.get("needs_space") and not told_space:
@@ -1011,11 +1014,14 @@ def follow_run(run_id, env=None, poll=0.5, timeout=600.0, clock=time.monotonic, 
                     say("Planning the next steps…")
                 elif phase == "healing":
                     say("Repairing a step that changed…")
-            if clock() > deadline and not aborted:
+            if not aborted and clock() >= deadline:
                 say("Taking too long; stopping it.")
                 request("POST", f"/api/runs/{run_id}/abort", env)
                 aborted = True
-            sleep(poll)
+            # An older core may ignore wait_ms. Preserve the previous polling rate.
+            remaining = interval - (clock() - start)
+            if remaining > 0:
+                sleep(remaining)
         except KeyboardInterrupt:
             if aborted:
                 raise

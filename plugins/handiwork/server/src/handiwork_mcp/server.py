@@ -383,16 +383,18 @@ def build_server(client=None, poll_interval=0.4):
         deadline = start + max(0.0, min(wait_seconds, MAX_WAIT))
         last = None
 
-        async def poll():
+        async def poll(wait_ms):
             try:
-                return await core.get_run(run_id, timeout=left(start))
+                return await core.get_run(run_id, timeout=left(start), wait_ms=wait_ms)
             except CoreTimedOut:
                 # The run was started: one slow poll does not end it (Gemini review). A core that is
                 # gone (connection refused) is an error, so an agent does not follow it forever.
                 return None
 
         while True:
-            got = await call(poll())
+            began = time.monotonic()
+            interval = min(poll_interval, max(0.0, deadline - began))
+            got = await call(poll(int(min(interval, 0.5) * 1000)))
             if got is None:
                 return {
                     "run_id": run_id,
@@ -427,7 +429,9 @@ def build_server(client=None, poll_interval=0.4):
             if time.monotonic() >= deadline:
                 view["next"] = f"Still running. Call wait_run with run_id {run_id!r} to keep following it."
                 return view
-            await asyncio.sleep(poll_interval)
+            # A newer core spends the interval waiting for completion. An older one
+            # sends progress immediately. Keep the same request rate in either case.
+            await asyncio.sleep(max(0.0, interval - (time.monotonic() - began)))
 
     @server.tool(annotations=read_only)
     async def status() -> dict[str, Any]:
