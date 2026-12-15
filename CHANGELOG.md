@@ -2,7 +2,7 @@
 
 All notable changes to Handiwork. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [0.1.3] - 2026-12-15
 
 ### Added
 - **Replay in This App…** lets you select a saved task for the frontmost app from Handiwork’s menu. It uses the saved values, disables model repair and waits for Space before acting.
@@ -65,6 +65,7 @@ The repository first went public on 2026-12-11 as "Deftly" and was renamed to Ha
 - Teaching a new task can fail. In eight fresh Shotcut trials across development builds, three produced a verified skill. All nine subsequent replays passed. One needed a model call for repair.
 - If a notification covers a target, Handiwork can stop before clicking. Interrupting a drag may leave a partial edit in the target app.
 
+[0.1.3]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.3
 [0.1.2]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.2
 [0.1.1]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.1
 [0.1.0]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.0
