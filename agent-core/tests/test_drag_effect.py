@@ -458,6 +458,25 @@ def test_missing_end_cannot_confirm_a_learned_trim(corner):
     assert mismatch["after"] == "unmeasured"
 
 
+def test_only_legacy_trim_can_use_exact_duration_as_settled_evidence(corner):
+    before, _, grip = corner
+    expected = "00:00:05.000"
+    hidden = without_ruler_labels(before)
+    learned = dict(changed={TOTAL: -1, "item_right": -1}, unchanged=[], after={TOTAL: expected})
+    confirmed = with_value(hidden, TOTAL, expected)
+    assert effect_verdict(learned, before, confirmed, grip) == (None, None)
+    wrong = with_value(hidden, TOTAL, "00:00:05.500")
+    for variant, after in (
+        (learned, wrong), (learned, hidden),
+        (learned, confirmed | dict(ax_tree_json=confirmed["ax_tree_json"] | dict(truncated=True))),
+        (learned, confirmed | dict(window_frame=confirmed["window_frame"] | dict(x=100))),
+        (learned | dict(changed={TOTAL: -1, "item_right": 1}), confirmed),
+        (learned | dict(ruler=measure_effect(before, before, grip)["ruler"]), confirmed),
+        (learned | dict(changed={**learned["changed"], "item_left": -1}), confirmed),
+    ):
+        assert effect_mismatch(variant, before, after, grip) is not None
+
+
 async def test_truncated_correction_landing_needs_a_new_check(corner):
     from handiwork_core.contracts import CoreError
 

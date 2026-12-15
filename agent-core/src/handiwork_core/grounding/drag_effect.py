@@ -346,8 +346,32 @@ def effect_mismatch(learned, before, after, grip):
     - a learned change of the item's ends that did not happen, both looks having measured them,
       unless an app-reported learned change was already reached that way (round 29: a missed trim
       passed whenever no app value changed with it).
-    A learned trim or move also requires a measurable end. Occlusion is distinct from deletion."""
+    A learned trim or move also requires a measurable end, with one legacy exception below.
+    Occlusion is distinct from deletion."""
     return effect_verdict(learned, before, after, grip)[0]
+
+
+def legacy_trim_report(learned, now):
+    """Skills saved before ruler references cannot reproject stale labels in a moved window.
+    For a one-ended trim only, accept independent evidence on the settled look: a unique,
+    named duration readout must have changed to the exact time stored by learning."""
+    changes = learned["changed"]
+    if "ruler" in learned or sum(key in changes for key in ITEM_ENDS) != 1:
+        return False
+    reports = [
+        key for key in changes
+        if key.startswith("AXStaticText|") and key.split("|")[1].casefold() in {"duration", "total duration"}
+    ]
+    if len(reports) != 1:
+        return False
+    key = reports[0]
+    expected = learned.get("after", {}).get(key)
+    parsed = parse_label(expected) if isinstance(expected, str) else None
+    delta = changes["item_right"] if "item_right" in changes else -changes["item_left"]
+    return bool(
+        parsed and parsed.unit == "time" and changes[key] == delta and delta in (-1, 1)
+        and now["changed"].get(key) == changes[key] and now["after"].get(key) == expected
+    )
 
 
 def effect_verdict(learned, before, after, grip):
@@ -368,6 +392,7 @@ def effect_verdict(learned, before, after, grip):
         key not in ITEM_ENDS and done.get(key) is not None and old.get(key) == done[key]
         for key in learned.get("changed", {})
     )
+    missing_end = False
     for key, sign in learned.get("changed", {}).items():
         if key in ITEM_ENDS and (now.get("item_lost") or now.get("grip_item_changed")):
             # A change of the item's ends along its row was learned; it left the row (Gemini r29).
@@ -382,8 +407,14 @@ def effect_verdict(learned, before, after, grip):
             elif done.get(key) is None or old.get(key) != done[key]:
                 return dict(key=key, learned=sign, before=old.get(key), after=old.get(key)), reading
         elif key in ITEM_ENDS:
-            return dict(key=key, learned=sign, before=None, after="unmeasured"), None
-    if any(
+            if not (
+                complete_tree(before) and complete_tree(after)
+                and window_of(before) and window_of(before) == window_of(after)
+                and legacy_trim_report(learned, now)
+            ):
+                return dict(key=key, learned=sign, before=None, after="unmeasured"), None
+            missing_end = True
+    if missing_end or any(
         key in learned.get("unchanged", ()) and key not in now["unchanged"] for key in ITEM_ENDS
     ):
         return None, None
