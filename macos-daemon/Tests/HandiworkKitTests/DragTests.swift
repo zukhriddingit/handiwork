@@ -218,7 +218,9 @@ struct DragTests {
         }
     }
 
-    @Test(arguments: ["image", "server", "menu", "sheet", "panel", "foreign", "behind", "button",
+    // A burst of concurrent simulated window reads can deschedule even the 40 ms case
+    // past the real 96 ms deadline. Exercise the same deadline and all cases in sequence.
+    @Test(.serialized, arguments: ["image", "server", "menu", "sheet", "panel", "foreign", "behind", "button",
                       "web", "approvedChange", "approvedWeb", "missing", "ambiguous", "large", "switch",
                       "pointer", "fakePointer", "dock", "dockChanged", "ownAbove",
                       "popup", "mainMenu", "status", "slow", "timeout", "takeover", "judgedButton"])
