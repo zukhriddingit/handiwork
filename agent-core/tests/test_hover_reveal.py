@@ -179,7 +179,7 @@ def test_guide_touching_handle_and_stale_hover_baseline(observation, scale, guid
         assert center(found.boxes[-1]) == pytest.approx((-242, 107), abs=1.5)
 
 
-@pytest.mark.parametrize("middle", ["near", "click", "far", "return", "replay", "miss"])
+@pytest.mark.parametrize("middle", ["near", "click", "far", "return", "replay", "miss", "wait"])
 def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middle):
     # A disappearing strip touches the handle. Comparing only adjacent looks merges them.
     bar, circle = scene(observation, "bar"), scene(observation, "circle")
@@ -188,6 +188,7 @@ def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middl
     middle_step = {
         "near": HOVER | dict(x=242 / 320),
         "miss": HOVER | dict(x=242 / 320),
+        "wait": HOVER | dict(x=242 / 320),
         "replay": HOVER | dict(x=242 / 320),
         "click": dict(action="click", ax_id=1),
         "far": HOVER | dict(x=100 / 320),
@@ -199,6 +200,8 @@ def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middl
     ]
     if middle == "replay":
         actions.insert(3, CLICK)
+    elif middle == "wait":
+        actions.insert(1, dict(action=None, done=False))
 
     class SequenceDaemon(Daemon):
         replaying = False
@@ -207,7 +210,7 @@ def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middl
             # A distant hover doesn't replace the baseline. The fresh look still
             # rules out a circle that was already there when the pointer returned.
             clean = scene(self.obs)
-            if middle == "miss":
+            if middle in ("miss", "wait"):
                 return clean
             if self.replaying:
                 return [clean, circle, clean][self.stage].copy()
@@ -215,7 +218,7 @@ def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middl
             return [clean, bar, second, circle, clean][self.stage].copy()
 
         def act(self, p):
-            expected = actions[2:] if self.replaying else actions
+            expected = actions[2:] if self.replaying else [a for a in actions if a["action"]]
             assert p["action"] == expected[self.stage]["action"]
             self.stage += 1
             return True
@@ -238,12 +241,12 @@ def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middl
             assert warm["ok"] and warm["telemetry"]["vlm_calls"] == 0, warm["error"]
             assert [row["action"] for row in warm["steps"]] == ["hover", "click"]
             return
-    assert result["ok"] and len(requests) == 4
+    assert result["ok"] and len(requests) == len(actions)
     looks = [m["payload"]["include"] for m in daemon.messages if m["type"] == "observe_request"]
     assert looks.count(["window"]) == (2 if middle == "click" else 3)
-    assert sum("crop" in look for look in looks) == 4
+    assert sum("crop" in look for look in looks) == len(actions)
     prompt = requests[-1].prompt
-    assert ("Stop repeating this hover" in prompt) == (middle == "miss")
+    assert ("Stop repeating this hover" in prompt) == (middle in ("miss", "wait"))
     if middle in ("near", "return"):
         assert "[-1]" in prompt and "[-2]" not in prompt
         assert "centered at (0.74375, 0.40000)" in prompt

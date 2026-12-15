@@ -2454,6 +2454,7 @@ class Run:
         landing_hold = None  # The one-turn mark expires independently of this one-shot check.
         last_landing = None  # Hovers and advisory turns do not break a correction chain.
         hover_baseline = self.obs  # Initial settled look until a non-hover step has run.
+        last_empty_hover = None  # Misses survive a wait or refused proposal. Actionable marks never do.
         held = {}  # len(self.trace): clicks by point held there for a look again
         verify_done = None  # why a done must pass the goal check (set by a note), cleared by a step
         key_notes = 0
@@ -2860,7 +2861,7 @@ class Run:
                         release=landing.release, length_pt=landing.length_pt,
                     )
             elif step["action"] == "hover":
-                prior_hover = hovered
+                prior_miss, last_empty_hover = last_empty_hover, None
                 self.pending_hover = await asyncio.to_thread(
                     hover_reveal, hover_baseline, self.obs, target, previous=entry.observation,
                     calibrate=self.options["arm"] != PURE,
@@ -2871,7 +2872,9 @@ class Run:
                                 and entry.observation.get("window_b64")):
                             entry.hover_baseline = hover_baseline
                             if same_landing_view(self.obs):
-                                hovered.continue_search(prior_hover)
+                                hovered.continue_search(prior_miss)
+                        if not hovered.boxes and not hovered.broad_change and same_landing_view(self.obs):
+                            last_empty_hover = hovered
                         if last_landing:
                             hovered.suggest_correction(last_landing)
                     log_event(
@@ -2883,6 +2886,7 @@ class Run:
                 last_landing = landing_hold = None
             if step["action"] != "hover":
                 hover_baseline = self.obs
+                last_empty_hover = None
             if noted:
                 noted_cycles.add(noted[0])
                 self.history.append(noted[1])
