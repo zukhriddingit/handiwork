@@ -2,6 +2,14 @@
 
 All notable changes to Handiwork. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.6] - 2026-12-15
+
+### Changed
+- Finding a saved task by its name or a similar prompt now reuses a compiled schema to validate recordings without a page origin. Site-specific recordings and Python inputs retain the original validation. All paths still check step dependencies.
+
+### Added
+- Run `uv run python tools/bench_matching.py` in `agent-core` to measure matching against synthetic tasks. The benchmark checks that both paths return the same task, saved values and key.
+
 ## [0.1.5] - 2026-12-15
 
 ### Changed
@@ -86,6 +94,7 @@ The repository first went public on 2026-12-11 as "Deftly" and was renamed to Ha
 - Teaching a new task can fail. In eight fresh Shotcut trials across development builds, three produced a verified skill. All nine subsequent replays passed. One needed a model call for repair.
 - If a notification covers a target, Handiwork can stop before clicking. Interrupting a drag may leave a partial edit in the target app.
 
+[0.1.6]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.6
 [0.1.5]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.5
 [0.1.4]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.4
 [0.1.3]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.3
