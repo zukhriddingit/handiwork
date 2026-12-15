@@ -141,7 +141,7 @@ def test_reject(model, edit):
 
 
 def weekly_curves():
-    """Melt renders of all three weekly clips in Shotcut 26.11.15 (handiwork-launch/drag/calib-r15)."""
+    """Melt renders of all three weekly clips in Shotcut 26.11.15."""
     lines = (FIXTURES / "fade-curves-weekly.txt").read_text().splitlines()
     curves = {}
     for header, samples in zip(lines[::2], lines[1::2], strict=True):
@@ -168,7 +168,8 @@ def test_weekly_clip_curves(key):
 
 
 def planes(clip, kind):
-    # Attempt 19's first 180 reference frames match calib-r15 byte for byte.
+    # Attempt 19's first 180 reference frames match the melt renders of the three weekly clips in
+    # Shotcut 26.11.15 byte for byte.
     # Pair each GUI export with the shortest valid title-first melt render.
     path = FIXTURES / "weekly-19" / f"{clip}-{kind}.gray.gz"
     return np.frombuffer(gzip.decompress(path.read_bytes()), dtype=np.uint8).reshape(180, 96 * 36)

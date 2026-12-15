@@ -26,8 +26,10 @@ from handiwork_core.grounding.drag_effect import (
     effect_values,
     effect_verdict,
     item_ends,
+    item_measure,
     measure_effect,
     measured_point,
+    one_clip,
 )
 from handiwork_core.grounding.hybrid_grounder import Target, decode_image, nodes, window
 
@@ -570,3 +572,411 @@ def copy_below(view, dy, *, cut_right=0):
     band = band.crop((0, 0, band.width - round(cut_right * s), band.height))
     image.paste(band, (left, top + round(dy * s)))
     return encode(view, image)
+
+
+# v0.1.7: a playhead line under the item's old place, and a measured edit on another track that
+# learning had no item ends for.
+
+HEAD_3S = 256.6  # window x of 3 s on this ruler (the 6 s clip spans 165.6 to 346.0)
+
+
+def at_playhead(view, x=HEAD_3S, value="00:00:03.000"):
+    """`view` with the time position at 3 s: the position field reads it and the playhead's line
+    (1.6 pt, light) runs from the ruler down across every track, over the middle of the clip's old
+    place, where `item_absent` samples it."""
+    view = deepcopy(view)
+    field = next(
+        n for n in nodes(view) if n["role"] == "AXTextField" and "TimeSpinBox" in (n.get("identifier") or "")
+    )
+    field["value"] = value
+    image = decode_image(view["window_b64"]).convert("RGB")
+    s = image.width / view["window_frame"]["w"]
+    line = Image.new("RGB", (round(1.6 * s), image.height - round(478 * s)), (225, 225, 225))
+    image.paste(line, (round((x - 0.8) * s), round(478 * s)))
+    return encode(view, image)
+
+
+def test_playhead_fixture_is_measured(corner):
+    """The fixture's ruler finds the playhead at 3 s over the clip's middle sample, and the clip is
+    still measured whole there (the playhead's line inside one clip is no cut)."""
+    from handiwork_core.grounding.gesture_structure import item_rulers
+
+    before, _, grip = corner
+    look = at_playhead(before)
+    (ruler,) = list(item_rulers(look, decode_image(look["window_b64"])))
+    assert ruler.playhead.seconds == 3.0
+    # The playhead's x is global, ENDS window points: inside the midpoint sample's box.
+    assert abs(ruler.playhead.x - window(look)["x"] - (ENDS[0] + ENDS[1]) / 2) <= 3
+    assert item_ends(look, grip) == pytest.approx(ENDS, abs=ITEM_PT)
+
+
+def test_a_deletion_under_the_playhead_stops(corner):
+    """The clip deleted with the playhead at 3 s: its line crosses the midpoint sample of the clip's
+    old place. v0.1.6 read that line as an item and called the place not empty, so the item was
+    neither found nor lost and the drag passed silently. The two other samples prove it gone."""
+    before, after, grip = corner
+    learned = learned_at(before, after, grip)
+    old = at_playhead(before)
+    gone = at_playhead(edited(before, dy=200))
+    assert measure_effect(old, gone, grip, learned).get("item_lost")
+    found = effect_mismatch(learned, old, gone, grip)
+    assert found and found["key"] == "item_left" and found["learned"] == "unchanged"
+
+
+def test_a_deletion_under_the_playhead_stops_on_a_moved_window(corner):
+    """The same deletion with the window moved (x 36, y 60): the playhead's global x is taken into
+    the window's points before the samples are excused, so the line still excuses the midpoint."""
+    from test_weekly_26 import moved_view
+
+    from handiwork_core.grounding.drag_effect import timeline_rulers
+
+    before, after, grip = corner
+    learned = learned_at(before, after, grip)
+    old, gone = moved_view(at_playhead(before)), moved_view(at_playhead(edited(before, dy=200)))
+    frame, first = window(old), window(before)
+    assert frame["x"] != first["x"]
+    grip = grip[0] + frame["x"] - first["x"], grip[1] + frame["y"] - first["y"]
+    (ruler,) = list(timeline_rulers(old, decode_image(old["window_b64"]), learned["ruler"]))
+    assert abs(ruler.playhead.x - frame["x"] - HEAD_3S) <= 1.5  # global x, 36 pt right of the window's
+    assert measure_effect(old, gone, grip, learned).get("item_lost")
+    found = effect_mismatch(learned, old, gone, grip)
+    assert found and found["key"] == "item_left" and found["learned"] == "unchanged"
+
+
+def test_an_intact_clip_under_the_playhead_does_not_stop(corner):
+    before, after, grip = corner
+    learned = learned_at(before, after, grip)
+    old, new = at_playhead(before), at_playhead(after)
+    now = measure_effect(old, new, grip, learned)
+    assert not now.get("item_lost") and {"item_left", "item_right"} <= set(now["unchanged"])
+    assert effect_mismatch(learned, old, new, grip) is None
+
+
+def test_one_clean_sample_is_not_measured_never_lost(corner):
+    """The playhead covers the midpoint sample and a tooltip the left one: one clean sample is not
+    enough (LOST_SAMPLES). The item is not measured, never lost, and the reading cannot settle a pass
+    early (`effect_look` decides on the settled look)."""
+    before, after, grip = corner
+    learned = learned_at(before, after, grip)
+    old = at_playhead(before)
+    gone = at_playhead(edited(before, dy=200))
+    tip = dict(x=140, y=550, w=60, h=30)  # over the left sample, x 171.6 (window points)
+    gone["ax_tree_json"]["nodes"].append(
+        dict(role="AXStaticText", value="ember.mp4\n00:00:06.000", frame=tip, enabled=True)
+    )
+    assert not measure_effect(old, gone, grip, learned).get("item_lost")
+    assert effect_verdict(learned, old, gone, grip) == (None, None)
+
+
+def stopping_executor(learned, before, after):
+    """A `SkillExecutor` whose drag s1 was pressed on `before` and left `after` (as in
+    `test_dispatch_measures_from_the_press_look`, with the real effect check)."""
+    run = SimpleNamespace(obs=before, result=dict(run_id="r", steps=[dict(step_id="s1")]), press_look=None)
+
+    async def refresh(include):
+        run.obs = after
+
+    run.refresh = refresh
+    executor = SkillExecutor(run, dict(steps=[]), dict(drag_effects={"s1": learned}), "weekly")
+
+    async def send_step(move, source, resolver):
+        run.press_look = "s1", before
+        run.obs = after
+
+    executor.send_step = send_step
+    return executor, run
+
+
+async def dispatch_drag(executor, grip):
+    step = dict(step_id="s1", action="drag")
+    move = SimpleNamespace(step=step, target=Target(*grip))
+    return await executor.dispatch(move, "compiled", "relative_xy")
+
+
+async def test_dispatch_stops_on_a_deletion_under_the_playhead(corner):
+    from handiwork_core.contracts import CoreError
+
+    before, after, grip = corner
+    learned = learned_at(before, after, grip)
+    executor, run = stopping_executor(learned, at_playhead(before), at_playhead(edited(before, dy=200)))
+    with pytest.raises(CoreError, match="EFFECT_CHANGED"):
+        await dispatch_drag(executor, grip)
+    assert run.result["steps"][0]["error_code"] == "EFFECT_CHANGED"
+
+
+@pytest.mark.parametrize("with_ruler", [True, False])
+async def test_unexpected_loss_without_learned_ends_stops(corner, with_ruler):
+    """An unreadable result at teaching time is no evidence the clip should leave its row."""
+    from handiwork_core.contracts import CoreError
+
+    before, after, grip = corner
+    learned = learned_at(before, without_ruler_labels(after), grip)
+    if not with_ruler:
+        learned.pop("ruler")  # older skills have no row reference
+    assert not learned.get("item_lost") and not learned["changed"]
+    assert not {"item_left", "item_right"}.intersection(learned["unchanged"])
+    gone = edited(before, dy=200)
+    assert measure_effect(before, gone, grip, learned).get("item_lost")
+    executor, run = stopping_executor(learned, before, gone)
+    with pytest.raises(CoreError, match="EFFECT_CHANGED"):
+        await dispatch_drag(executor, grip)
+    assert run.result["steps"][0]["error_code"] == "EFFECT_CHANGED"
+
+
+async def test_demonstrated_departure_from_row_is_allowed(corner):
+    before, _, grip = corner
+    moved = edited(before, dy=70)
+    learned = learned_at(before, moved, grip)
+    assert learned.get("item_lost") is True
+    executor, _ = stopping_executor(learned, before, moved)
+    await dispatch_drag(executor, grip)
+
+
+async def test_missing_ends_do_not_turn_occlusion_or_trim_into_loss(corner):
+    before, after, grip = corner
+    learned = learned_at(before, without_ruler_labels(after), grip)
+    for look in (before, without_ruler_labels(before), edited(before, cut_right=40)):
+        assert not measure_effect(before, look, grip, learned).get("item_lost")
+        executor, _ = stopping_executor(learned, before, look)
+        await dispatch_drag(executor, grip)
+
+
+def test_another_tracks_edit_stops_without_learned_item_ends(corner):
+    """Learning kept the ruler but measured no item ends (the ruler's labels hidden on its look
+    after). A repair gripping a copy of the clip 70 pt lower, on another track, trimmed that item:
+    `measure_effect` saw it (`grip_item_changed`), but v0.1.6 read it only beside learned item ends."""
+    before, after, grip = corner
+    learned = learned_at(before, without_ruler_labels(after), grip)
+    assert "ruler" in learned
+    assert not {"item_left", "item_right"} & (set(learned["changed"]) | set(learned["unchanged"]))
+    lower, trimmed = copy_below(before, 70), copy_below(before, 70, cut_right=40)
+    repair = grip[0], grip[1] + 70
+    assert measure_effect(lower, trimmed, repair, learned).get("grip_item_changed")
+    found = effect_mismatch(learned, lower, trimmed, repair)
+    assert found and found["key"] == "grip_item"
+    # An untouched item under that grip, and any grip on the learned row, raise no stop.
+    assert effect_mismatch(learned, lower, lower, repair) is None
+    assert measure_effect(lower, trimmed, grip, learned).get("grip_item_changed") is None
+    assert effect_mismatch(learned, lower, trimmed, grip) is None
+
+
+async def test_dispatch_stops_on_another_tracks_edit(corner):
+    from handiwork_core.contracts import CoreError
+
+    before, after, grip = corner
+    learned = learned_at(before, without_ruler_labels(after), grip)
+    executor, run = stopping_executor(learned, copy_below(before, 70), copy_below(before, 70, cut_right=40))
+    with pytest.raises(CoreError, match="EFFECT_CHANGED"):
+        await dispatch_drag(executor, (grip[0], grip[1] + 70))
+    assert run.result["steps"][0]["error_code"] == "EFFECT_CHANGED"
+
+
+@pytest.mark.parametrize("dy", [10, 30, 45])
+def test_a_grip_off_the_row_on_the_same_item_is_not_another_track(corner, dy):
+    """A grip more than ITEM_ROW_PT below the learned row but still on the same clip measures the
+    same item the learned row does: its trim is the learned row's own `item_right` change, never
+    `grip_item_changed` (that would stop a learned trim whose learning measured no ends)."""
+    before, after, grip = corner
+    learned = learned_at(before, after, grip)
+    off = grip[0] - 60, grip[1] + dy
+    now = measure_effect(before, edited(before, cut_right=40), off, learned)
+    assert now["changed"].get("item_right") == -1 and now.get("grip_item_changed") is None
+    found = effect_mismatch(learned, before, edited(before, cut_right=40), off)
+    assert found and found["key"] == "item_right"
+    # The learned trim without ends (learning's look after hid them), gripped there: it passes.
+    hidden = learned_at(before, without_ruler_labels(after), grip)
+    assert not {"item_left", "item_right"} & set(hidden["unchanged"])
+    trimmed = edited(before, cut_right=40)
+    assert measure_effect(before, trimmed, off, hidden).get("grip_item_changed") is None
+    assert effect_mismatch(hidden, before, trimmed, off) is None
+
+
+# v0.1.7, second pass (review: aligned tracks). Two clips with the same ends on two tracks, edited
+# alike, read as one tall clip and passed. Only a look showing one continuous clip between the learned
+# row and the grip may treat an off-row grip as the learned row's own item.
+
+
+def tracks(view, clips):
+    """`view` with the V1 clip's band replaced by `clips`, painted top to bottom over the empty
+    track: each (dy, height, cut_right) a copy of the band `dy` points lower, `height` points tall
+    (108 as captured; the band scaled to it), its right end cut."""
+    view = deepcopy(view)
+    image = decode_image(view["window_b64"]).convert("RGB")
+    s = image.width / view["window_frame"]["w"]
+    left, right = round((ENDS[0] - 1) * s), round((ENDS[1] + 2) * s)
+    top, bottom = round(BAND[0] * s), round(BAND[1] * s)
+    band = image.crop((left, top, right, bottom))
+    # The playhead at zero runs down every track and every gap between them (as `edited` keeps it).
+    original = image.copy()
+    image.paste(Image.new("RGB", band.size, EMPTY), (left, top))
+    painted = []
+    for dy, height, cut_right in clips:
+        copy = band.resize((band.width, round(height * s)), Image.Resampling.BILINEAR)
+        image.paste(Image.new("RGB", copy.size, EMPTY), (left, top + round(dy * s)))
+        copy = copy.crop((0, 0, copy.width - round(cut_right * s), copy.height))
+        image.paste(copy, (left, top + round(dy * s)))
+        painted.append((top + round(dy * s), top + round(dy * s) + copy.height))
+    for row in range(top, min(image.height, max([bottom, *(end for _, end in painted)]))):
+        if not any(start <= row < end for start, end in painted):
+            line = (round(164.4 * s), row, round(168.4 * s), row + 1)
+            image.paste(original.crop(line), line[:2])
+    return encode(view, image)
+
+
+@pytest.fixture(scope="module")
+def learned_effects(corner):
+    """The two learned effects of a right-end trim at the corner grip: with the item's ends measured
+    ("known") and with the ruler only, the ends hidden on learning's look after ("hidden")."""
+    before, after, grip = corner
+    known = learned_at(before, edited(before, cut_right=40), grip)
+    hidden = learned_at(before, without_ruler_labels(after), grip)
+    assert known["changed"].get("item_right") == -1
+    assert "ruler" in hidden and not {"item_left", "item_right"} & set(hidden["unchanged"])
+    return dict(known=known, hidden=hidden)
+
+
+# (copy offset dy, clip height): the captured 108 pt clip copied 60, 70 or 85 pt lower (overlapping
+# the upper clip's waveform, as the review's probe does), and shorter clips on tracks that do not
+# overlap: 64 pt copied 68 or 76 pt lower (gaps of 4 and 12 pt), 80 pt copied 84 pt lower. The learned
+# row's strip must stay on the upper clip, so no copy starts above 547 pt. (With 64 pt clips 80 pt
+# apart this fixture's ruler loses its playhead at zero, so nothing is measured there.)
+STACKS = [(60, 108), (70, 108), (85, 108), (68, 64), (76, 64), (84, 80)]
+
+
+def stacked_case(before, grip, dy, height, upper, lower):
+    """(look before, look after, grip on the lower clip) for two tracks of `height`, the lower `dy`
+    lower; `upper` and `lower` are each the cut (pt) of that clip on the look after, or None when it
+    is gone."""
+    first = tracks(before, [(0, height, 0), (dy, height, 0)])
+    after = tracks(before, [(0, height, cut) for cut in [upper] if cut is not None]
+                   + [(dy, height, cut) for cut in [lower] if cut is not None])
+    return first, after, (grip[0], grip[1] + dy)
+
+
+async def verdict_through_executor(learned, before, after, grip):
+    """STOP when the executor's drag dispatch raises EFFECT_CHANGED, else PASS; it must agree with
+    `effect_mismatch` on the same looks."""
+    from handiwork_core.contracts import CoreError
+
+    executor, run = stopping_executor(learned, before, after)
+    try:
+        await dispatch_drag(executor, grip)
+        outcome = "PASS"
+    except CoreError as error:
+        assert "EFFECT_CHANGED" in str(error)
+        assert run.result["steps"][0]["error_code"] == "EFFECT_CHANGED"
+        outcome = "STOP"
+    assert outcome == ("PASS" if effect_mismatch(learned, before, after, grip) is None else "STOP")
+    return outcome
+
+
+ALIGNED = [
+    # (learned, upper cut, lower cut, expected): None is a removed clip
+    ("known", 40, 40, "STOP"),  # both tracks trimmed alike
+    ("hidden", 40, 40, "STOP"),
+    ("hidden", None, None, "STOP"),  # both tracks removed
+    ("known", None, None, "STOP"),
+    ("known", 0, 40, "STOP"),  # the lower clip alone trimmed
+    ("hidden", 0, 40, "STOP"),
+    ("known", 40, 0, "PASS"),  # the requested trim; the lower track untouched
+    ("hidden", 0, 0, "PASS"),  # nothing changed on either track
+]
+
+
+@pytest.mark.parametrize(("dy", "height"), STACKS, ids=[f"dy{dy}-h{h}" for dy, h in STACKS])
+@pytest.mark.parametrize(
+    ("which", "upper", "lower", "expected"), ALIGNED,
+    ids=[f"{w}-{u}-{lo}" for w, u, lo, _ in ALIGNED],
+)
+async def test_aligned_tracks_are_two_items(
+    corner, learned_effects, dy, height, which, upper, lower, expected
+):
+    before, _, grip = corner
+    first, after, repair = stacked_case(before, grip, dy, height, upper, lower)
+    learned = learned_effects[which]
+    # Both rows hold an item with the same ends on the look before: only the gap tells them apart.
+    for point in (measured_point(first, repair, learned["ruler"]), repair):
+        assert item_ends(first, point, learned["ruler"]) == pytest.approx(ENDS, abs=ITEM_PT)
+    assert await verdict_through_executor(learned, first, after, repair) == expected
+
+
+TALL = [(108, 10), (108, 30), (108, 45), (130, 50), (130, 65), (80, 20)]
+
+
+@pytest.mark.parametrize(("height", "dy"), TALL, ids=[f"h{h}-dy{dy}" for h, dy in TALL])
+@pytest.mark.parametrize("x_offset", [0, -60, -120])
+async def test_requested_trim_gripped_lower_on_one_tall_clip_continues(
+    corner, learned_effects, height, dy, x_offset
+):
+    """The learned trim, gripped `dy` below the learned row on the same clip (captured 108 pt tall,
+    or synthesized 130 or 80 pt tall), anywhere along it: one clip, so no stop. (The grip's strip,
+    33 pt below it, must stay on the clip for the item to be measured there at all.)"""
+    before, _, grip = corner
+    first = tracks(before, [(0, height, 0)])
+    after = tracks(before, [(0, height, 40)])
+    lower = grip[0] + x_offset, grip[1] + dy
+    assert item_ends(first, lower, learned_effects["known"]["ruler"]) == pytest.approx(ENDS, abs=ITEM_PT)
+    assert await verdict_through_executor(learned_effects["known"], first, after, lower) == "PASS"
+    # The requested trim at the learned point itself.
+    assert await verdict_through_executor(learned_effects["known"], first, after, grip) == "PASS"
+
+
+def item_tooltip(view, frame):
+    """`view` with an item's two-line tooltip node at global `frame` (not painted: its box is no
+    evidence either way, `occluders`)."""
+    view = deepcopy(view)
+    node = dict(role="AXStaticText", value="ember.mp4\n00:00:06.000", frame=frame, enabled=True)
+    view["ax_tree_json"]["nodes"].append(node)
+    return view
+
+
+@pytest.mark.parametrize(
+    ("frame", "expected"),
+    [
+        (dict(x=150, y=575, w=210, h=14), "STOP"),  # both sides hidden between the rows
+        (dict(x=330, y=575, w=30, h=14), "STOP"),  # the right side; the left is under the playhead
+        (dict(x=200, y=575, w=100, h=14), "PASS"),  # part of the body: both sides and the rest read
+    ],
+    ids=["sides", "right-side", "body"],
+)
+async def test_one_clip_unproved_under_a_tooltip_stops(corner, learned_effects, frame, expected):
+    """Where a tooltip hides the clip's outline between the learned row and the grip, the look proves
+    no continuous clip: the lower grip's item stays another item, and its change stops the run."""
+    before, _, grip = corner
+    first = item_tooltip(tracks(before, [(0, 108, 0)]), frame)
+    after = item_tooltip(tracks(before, [(0, 108, 40)]), frame)
+    lower = grip[0] - 60, grip[1] + 45
+    reading = measure_effect(first, after, lower, learned_effects["known"])
+    assert reading["changed"].get("item_right") == -1
+    assert bool(reading.get("grip_item_changed")) == (expected == "STOP")
+    assert await verdict_through_executor(learned_effects["known"], first, after, lower) == expected
+
+
+def clip_proved(view, ruler, rows):
+    """`one_clip` on `view` for the corner item between window heights `rows`."""
+    measured = item_measure(view, (339.968, 530.82), ruler)
+    head = measured[1].playhead.x - view["window_frame"]["x"]
+    return one_clip(view, decode_image(view["window_b64"]), measured[0], rows, measured[2], head)
+
+
+@pytest.mark.parametrize(("dy", "height"), [(64, 64), (65, 64), (66, 64), (70, 70), (80, 80), (60, 108)])
+def test_touching_or_overlapping_tracks_are_no_continuous_clip(corner, learned_effects, dy, height):
+    """Two clips stacked with no gap (0 to 2 pt) or overlapping: no unbroken outline from one row's
+    strip to the other's. The learned row's strip is 533.8 pt down the window, the lower one `dy` more."""
+    before, _, _ = corner
+    view = tracks(before, [(0, height, 0), (dy, height, 0)])
+    assert not clip_proved(view, learned_effects["known"]["ruler"], (533.8, 533.8 + dy))
+
+
+ONE_CLIP = TALL + [(64, 10)]
+
+
+@pytest.mark.parametrize(("height", "dy"), ONE_CLIP, ids=[f"h{h}-dy{d}" for h, d in ONE_CLIP])
+def test_one_tall_clip_is_continuous_both_ways(corner, learned_effects, height, dy):
+    """One clip, read down from the learned row's strip and up to it: proved, across the thumbnails'
+    lower edge inside it (wy 544 to 548 on the captured clip)."""
+    before, _, _ = corner
+    view = tracks(before, [(0, height, 0)])
+    ruler = learned_effects["known"]["ruler"]
+    assert clip_proved(view, ruler, (533.8, 533.8 + dy))
+    assert clip_proved(view, ruler, (533.8 + dy, 533.8))

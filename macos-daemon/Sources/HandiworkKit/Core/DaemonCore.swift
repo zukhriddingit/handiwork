@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 public enum DaemonInfo {
-    public static let version = "0.1.6"
+    public static let version = "0.1.7"
 }
 
 /// The daemon's brain: routes core messages, owns the plan/confirmation state machine, the local
@@ -112,6 +112,10 @@ public final class DaemonCore {
         var expectedFocus: InputFocus?
         var shownAt: TimeInterval
         var awaitingSince: TimeInterval?
+        /// Fast Replay's continuation rule held when this preview arrived (`showPreview`) and it is
+        /// automatic: it got the 100 ms preview, and its steps get the 48 ms approach. Never set on a
+        /// preview held for Space, and cleared when an automatic preview is demoted to wait for it.
+        var continuingReplay = false
     }
 
     struct ExecSession {
@@ -132,6 +136,15 @@ public final class DaemonCore {
         /// a model's Escape step ended its own plan as "esc"). A physical Esc still reaches the
         /// takeover latch, which ignores only events carrying Handiwork's marker.
         var ownEscapeUntil: TimeInterval = 0
+        /// Carried from the preview: the one rule for Fast Replay's 48 ms approach.
+        var continuingReplay = false
+        /// The preview's steps, and how many of them returned ok (Fast Replay's continuation rule:
+        /// `planCompleted`), counted as each ok result is sent. A failed step ends the session; a
+        /// skipped step never returns ok.
+        var plannedSteps = 0
+        var completedSteps = 0
+        /// Every step of the approved preview returned ok. Not `stepsCompleted`, which one step sets.
+        var planCompleted: Bool { plannedSteps > 0 && completedSteps == plannedSteps && remaining.isEmpty }
     }
 
     let deps: Dependencies
@@ -610,10 +623,11 @@ public final class DaemonCore {
             captures.removeAll { requests[$0.sequence] == nil }
         }
         let capture = captures.first { $0.id == p.observationID }
-        // Only a completed, automatic plan in this replay qualifies. Clear-overlay,
-        // manual approval, a repair or a switch of apps restores the full preview.
-        let continuingReplay = config.fastReplay && p.source == .compiledSkill && session.map {
-            $0.stepsCompleted && !spaceApprovedPlans.contains($0.planID)
+        // Only an automatic plan in this replay whose every step returned ok qualifies. Clear-overlay,
+        // manual approval, a repair, a partial plan or a switch of apps restores the full preview,
+        // and the full pointer approach with it (the preview and session carry this).
+        let continuingReplay = fastReplayAllowed && p.source == .compiledSkill && session.map {
+            $0.planCompleted && !spaceApprovedPlans.contains($0.planID)
                 && planMetadata[$0.planID]?.source == .compiledSkill
                 && $0.capture?.focus.pid == capture?.focus.pid
         } == true
@@ -724,7 +738,8 @@ public final class DaemonCore {
             // stand-in user reads this line; so does whoever diagnoses a confirmation timeout).
             HandiworkLog.info("plan awaiting Space id=\(p.planID): \(why.isEmpty ? "manual confirmation required" : why.joined(separator: "; "))")
         }
-        preview = PreviewState(capture: capture, payload: p, policy: policy, anchor: deps.probe.cursorLocation(), expectedFocus: clickedFocus ?? groundedFocus ?? deps.probe.focus(at: nil), shownAt: deps.clock.now())
+        preview = PreviewState(capture: capture, payload: p, policy: policy, anchor: deps.probe.cursorLocation(), expectedFocus: clickedFocus ?? groundedFocus ?? deps.probe.focus(at: nil), shownAt: deps.clock.now(),
+                               continuingReplay: continuingReplay && policy.heldFor == nil)
         if deps.overlay is NullOverlay && policy.heldFor != nil {
             HandiworkLog.info("headless manual preview declined id=\(p.planID)")
             resolvePreview(approved: false, reason: .timeout)
@@ -736,6 +751,11 @@ public final class DaemonCore {
         previewWatch = Task { [weak self] in await self?.watchPreview(planID) }
         onStatusChange?()
     }
+
+    /// Fast Replay is on and the daemon has an overlay: a headless daemon never shortens a preview
+    /// or the pointer's approach, whatever its configuration says (`FastReplaySetting` keeps the
+    /// stored menu setting out of a headless daemon's configuration too).
+    private var fastReplayAllowed: Bool { config.fastReplay && !(deps.overlay is NullOverlay) }
 
     private func registerPreviewHotkeys(_ keys: Set<PlanHotkey>) {
         deps.hotkeys.setPlanHotkeys(keys)
@@ -782,6 +802,7 @@ public final class DaemonCore {
                     return
                 }
                 preview?.policy = .awaitUser(.changed)
+                preview?.continuingReplay = false
                 deps.overlay.showFlightPath(pv.payload, confirmBar: bar)
                 registerPreviewHotkeys(policy.hotkeys)
             }
@@ -894,7 +915,8 @@ public final class DaemonCore {
         session = ExecSession(capture: pv.capture, approvedAfter: issued, remaining: pv.payload.steps, expectedFocus: pv.expectedFocus,
                               keyAnchor: observedPID == nil ? deps.probe.focus(at: nil) ?? pv.expectedFocus : pv.expectedFocus,
                               planID: planID, rest: pv.anchor, actuating: false, lastActivity: deps.clock.now(),
-                              ownEscapeUntil: lastOwnEscapeUntil)
+                              ownEscapeUntil: lastOwnEscapeUntil, continuingReplay: pv.continuingReplay,
+                              plannedSteps: pv.payload.steps.count)
         sessionWatch = Task { [weak self] in await self?.watchSession(planID) }
     }
 
@@ -1004,14 +1026,17 @@ public final class DaemonCore {
         if generation == ticket, session?.planID == plan { abortPlan(plan, reason: .timeout) }
     }
 
+    /// Sends the step's one result, unless another path already claimed it; whether this call sent it.
+    @discardableResult
     private func finishStep(_ step: ExecuteStepPayload, _ id: String, _ timing: StepTiming, _ connection: UUID,
-                            code: ExecutionErrorCode?, hash: String? = nil) {
-        guard connectionGeneration == connection, !timing.reply.claim() else { return }
+                            code: ExecutionErrorCode?, hash: String? = nil) -> Bool {
+        guard connectionGeneration == connection, !timing.reply.claim() else { return false }
 
         let elapsed = (deps.clock.now() - timing.received) * 1000
         send(.executionResult(ExecutionResultPayload(planID: step.planID, stepID: step.stepID, ok: code == nil,
                                                      errorCode: code, postAXHash: hash, elapsedMs: elapsed)), replyTo: id)
         timing.log(step.stepID)
+        return true
     }
 
     /// Race an absolute deadline without joining an uncooperative AX call on timeout.
@@ -1047,7 +1072,12 @@ public final class DaemonCore {
                 endSession()
                 deps.overlay.clearFlightPath()
             }
-            finishStep(step, envelopeID, timing, connection, code: code, hash: hash)
+            // Fast Replay counts a step only here, as its ok result is sent for the live session: never
+            // a step superseded or timed out while its last read (the post-step hash) was pending.
+            if finishStep(step, envelopeID, timing, connection, code: code, hash: hash), ok,
+               generation == ticket, session?.planID == step.planID {
+                session?.completedSteps += 1
+            }
         }
 
         func read<T: Sendable>(_ body: @escaping @Sendable (any PhysicalInputProbe) -> T) async throws -> T {
@@ -1366,8 +1396,10 @@ public final class DaemonCore {
         // The click's point as judged above, judged again just before the press (Codex, round 31).
         var press = isClick ? PressJudgement(judged: targetFocus, approved: spaceApproved, pid: intendedPID) : nil
         press?.timing = timing
-        press?.fastGlide = config.fastReplay && !spaceApprovedPlans.contains(step.planID)
-            && planMetadata[step.planID]?.source == .compiledSkill
+        // The 48 ms approach follows the 100 ms preview's rule, recorded for this plan when it was
+        // previewed. A plan approved with Space keeps 120 ms, and so does any step once the menu
+        // setting is turned off.
+        press?.fastGlide = fastReplayAllowed && active.continuingReplay && !spaceApprovedPlans.contains(step.planID)
         press?.actBy = actBy
         press?.drop = judgedDrop
         let outcome = pressedMenu ? ActuationOutcome.completed(cursor: rest) : await withDeadline(actBy) {

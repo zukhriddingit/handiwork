@@ -19,7 +19,7 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 - **Esc** cancels a plan;
 - a step it recognizes as sending, paying or deleting waits for you to press **Space**.
 
-> **[v0.1.6 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.6).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
+> **[v0.1.7 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.7).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
 
 ## Install
 
@@ -127,7 +127,7 @@ Handiwork acts with your mouse and keyboard, so its brakes run inside the app on
 - **Only your keyboard approves.** Space counts only when it comes from the keyboard; a Space sent by a script is ignored. No API approves a plan.
 - **Destructive steps wait for Space.** Handiwork labels a step destructive when its control or keys mean delete, send, pay, overwrite or `rm`. Dragging onto Trash, Bin or a delete target also waits for Space. Autopilot never runs such a step by itself. The labels come from English words, so treat this as a safety net rather than a guarantee: keep Autopilot off where a wrong click is costly.
 - **Autopilot is your choice, on your Mac.** It is off until you turn it on, in the menu bar or with `handiwork autopilot on` in your own terminal. A request from an agent or a model can ask for Autopilot but cannot turn it on. (A coding agent that runs shell commands on your Mac could change this setting like any other, so keep your agent asking before it runs commands.)
-- **Fast Replay is optional and off by default.** For a familiar saved skill, turn on **Fast Replay** in the menu bar. With Autopilot enabled, the first preview still lasts 400 ms. After a completed automatic plan in the same app, the next automatic preview lasts 100 ms. The pointer approaches clicks and drags in 48 ms instead of 120 ms. You have less time to intervene. Required Space approvals, drag holds and drag travel stay the same.
+- **Fast Replay is optional and off by default.** For a familiar saved skill, turn on **Fast Replay** in the menu bar. With Autopilot enabled, the first plan still gets a 400 ms preview and a 120 ms pointer approach. Only a follow-up automatic plan of the replay, after an automatic plan in the same app whose every step succeeded, gets a 100 ms preview and approaches its clicks and drags in 48 ms instead of 120 ms. You have less time to intervene. After Esc, a mouse takeover, a cleared path, a failed or unfinished plan, a plan approved with Space, a repair or a switch of apps, the next plan is back to 400 ms and 120 ms. Required Space approvals, drag holds and drag travel stay the same. Headless runs (`--no-overlay`) never use Fast Replay.
 - **Sensitive apps always wait for Space:**
   - Terminal, iTerm2, Warp, Ghostty, kitty, Alacritty and WezTerm;
   - 1Password, Bitwarden, KeePassXC, Passwords and Keychain Access;

@@ -123,7 +123,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         auto.state = core.autopilotAllowed ? .on : .off
         auto.target = self
         menu.addItem(auto)
-        let fast = NSMenuItem(title: "Fast Replay: shorter Autopilot previews", action: #selector(toggleFastReplay), keyEquivalent: "")
+        let fast = NSMenuItem(title: "Fast Replay: shorter previews and pointer moves, less time to stop", action: #selector(toggleFastReplay), keyEquivalent: "")
         fast.state = core.config.fastReplay ? .on : .off
         fast.target = self
         menu.addItem(fast)
@@ -339,8 +339,10 @@ final class DaemonApp: NSObject, NSApplicationDelegate {
             screens: SystemScreens(),
             probe: probe
         ), config: tuning.coreConfig, shortcuts: shortcuts)
-        core.config.fastReplay = UserDefaults.standard.bool(forKey: "fastReplay")
+        let storedFastReplay = UserDefaults.standard.bool(forKey: "fastReplay")
+        core.config.fastReplay = FastReplaySetting.enabled(stored: storedFastReplay, headless: headless)
         if core.config.fastReplay { HandiworkLog.info("Fast Replay enabled") }
+        else if storedFastReplay { HandiworkLog.info("Fast Replay menu setting ignored: headless") }
         self.core = core
 
         if !headless {

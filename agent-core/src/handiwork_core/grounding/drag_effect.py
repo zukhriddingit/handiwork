@@ -16,11 +16,13 @@ import numpy as np
 
 from handiwork_core.grounding.drag_landing import first_line, multiline, readouts
 from handiwork_core.grounding.gesture_structure import (
+    ITEM_LOWER_PT,
     RING_BAND,
     center,
     covered_by,
     item_rulers,
     item_span,
+    item_span_at,
     occluders,
     pulse_ring,
     replay_rulers,
@@ -33,6 +35,7 @@ from handiwork_core.grounding.hybrid_grounder import (
     visible_nodes,
     window,
 )
+from handiwork_core.grounding.ruled_item import borders
 from handiwork_core.grounding.ruler import parse_label
 
 TEXT_FIELDS = {"AXTextField", "AXTextArea", "AXComboBox"}
@@ -45,6 +48,11 @@ ITEM_SEED_PT = 6  # the item is sought again this far inside each of its old end
 ITEM_ROW_PT = 8  # a grip this far off the learned row may hold another track's item
 LOST_DEPTH_PT = 33  # where an item's old place is sampled below the grip (`item_span`'s strip)
 LOST_SAMPLES = 2  # an item is lost only where at least this many uncovered samples show empty track
+PLAYHEAD_PT = 1.5  # half the playhead's line (1 to 2 pt) plus its measured place's jitter
+CLIP_STEP_PT = 2  # an item's sides are read this often between two rows (`one_clip`)
+CLIP_INSET_PT = 8  # its body is read this far inside its ends, past the outline and rounded corners
+CLIP_BODY_PT = 6  # and this often along it
+CLIP_GAP = 24  # a body pixel this close to the empty track, or dark and grey, may be a gap between tracks
 SEPARATOR = " · "  # readouts' rendering of a line break
 NOOP_POINTER_PT = 14  # the hover-only fade ring (up to 18 pt across) and its halo around the pointer
 NOOP_FAINT = 8  # a change this faint still counts: a fade's shade over dark footage (Gemini r28)
@@ -240,10 +248,15 @@ def item_absent(after, ends, at, ruler, reference, empty, image):
     one it was measured on, and the track at its old place, sampled below the grip as `item_span`
     samples, reads as the empty track beside it did, wherever no tooltip covers it (at least
     `LOST_SAMPLES` places, all of them empty). A hidden ruler or a covered corner is not measured,
-    never lost; a darkened fade triangle over the item is no empty track."""
+    never lost; a darkened fade triangle over the item is no empty track. The playhead's line runs
+    across every track: a sample it crosses is no evidence either way, like a covered one (v0.1.7:
+    with the playhead at 3 s its line crossed the middle sample, read as an item there, and a
+    deleted clip passed silently)."""
     frame = window(after)
-    if len([r for r in timeline_rulers(after, image, reference) if same_ruler(r, ruler)]) != 1:
+    matching = [r for r in timeline_rulers(after, image, reference) if same_ruler(r, ruler)]
+    if len(matching) != 1:
         return False
+    head = matching[0].playhead.x - frame["x"] if matching[0].playhead else None
     sx, sy = image.width / frame["w"], image.height / frame["h"]
     covered = occluders(after, frame)
     depth = at[1] - frame["y"] + LOST_DEPTH_PT
@@ -251,6 +264,8 @@ def item_absent(after, ends, at, ruler, reference, empty, image):
     for x in (ends[0] + ITEM_SEED_PT, (ends[0] + ends[1]) / 2, ends[1] - ITEM_SEED_PT):
         box = (x - 3, depth - 10, x + 3, depth + 10)
         if covered_by(covered, *box):
+            continue
+        if head is not None and box[0] - PLAYHEAD_PT < head < box[2] + PLAYHEAD_PT:
             continue
         px = [round(box[0] * sx), round(box[1] * sy), round(box[2] * sx), round(box[3] * sy)]
         if px[0] < 0 or px[1] < 0 or px[2] > image.width or px[3] > image.height or px[2] <= px[0]:
@@ -283,6 +298,87 @@ def item_after(before, after, measured, at, reference):
     return None
 
 
+def one_clip(obs, image, ends, rows, empty, head):
+    """Whether the look proves one continuous item between window heights `rows`, its ends at window
+    x `ends` (v0.1.7, second pass: two clips with the same ends on two tracks read as one tall clip).
+    Every `CLIP_STEP_PT` from one row to the other, each side the playhead and tooltips leave in view
+    shows the item's outline there, and at least one side is in view; on every pixel row between them
+    no more than half of the body, sampled `CLIP_BODY_PT` apart where the playhead and tooltips leave it
+    in view (at least three places), reads as a gap between tracks: the empty track's colour, or a
+    dark grey. Unreadable or ambiguous is no proof: two items."""
+    frame = window(obs)
+    sx, sy = image.width / frame["w"], image.height / frame["h"]
+    top, bottom = sorted(rows)
+    if top - 2 < 0 or (bottom + 2) * sy > image.height:
+        return False
+    pixels = np.asarray(image, dtype=np.int16)
+    covered = occluders(obs, frame)
+    clear = head is None
+    sides = [p for p in ends if clear or abs(p - head) > 3]
+    body = [
+        x for x in np.arange(ends[0] + CLIP_INSET_PT, ends[1] - CLIP_INSET_PT, CLIP_BODY_PT)
+        if clear or abs(x - head) > 3
+    ]
+    for y in np.arange(top, bottom + CLIP_STEP_PT / 2, CLIP_STEP_PT):
+        found = borders(pixels[round((y - 1.5) * sy) : round((y + 1.5) * sy)]) / sx
+        seen = [p for p in sides if not covered_by(covered, p - 2, y - 1.5, p + 2, y + 1.5)]
+        if not seen or any(not any(abs(c - p) <= 2 for c in found) for p in seen):
+            return False
+    for row in range(round(top * sy), round(bottom * sy) + 1):
+        y = row / sy
+        columns = [round(x * sx) for x in body if not covered_by(covered, x - 1, y - 1, x + 1, y + 1)]
+        if len(columns) < 3:
+            return False
+        values = pixels[row, columns]
+        gap = (np.abs(values - empty).max(axis=1) <= CLIP_GAP) | (
+            (np.ptp(values, axis=1) <= 10) & (values.max(axis=1) <= max(empty) + CLIP_GAP)
+        )
+        if gap.mean() > 0.5:
+            return False
+    return True
+
+
+def one_item(first, second):
+    """Whether two items measured on the look before (`item_measure`), each with what became of it on
+    the look after (`item_after`), are one item as far as both looks show: the same ends before, and
+    found again with the same ends, or both proved gone."""
+    (ends, _, _), found = first
+    (other, _, _), other_found = second
+    if any(abs(a - b) > ITEM_TOLERANCE_PT for a, b in zip(ends, other, strict=True)):
+        return False
+    if not found or not other_found or found[0] != other_found[0]:
+        return False
+    return found[0] == "lost" or all(
+        abs(a - b) <= ITEM_TOLERANCE_PT for a, b in zip(found[1], other_found[1], strict=True)
+    )
+
+
+def same_clip(before, row, grip):
+    """Whether the item under an off-row grip is the learned row's own item, whose change that row
+    already reports. `row` and `grip` are each (`item_measure` on the look before, `item_after`, the
+    point). Both measured on one ruler, one item by both looks (`one_item`), and one continuous clip
+    on the look before between the heights its two measures sampled (`one_clip`; 33 pt below each
+    point, or the lower strip under a tooltip), never merely two items with the same ends on two
+    tracks."""
+    (measured, found, point), (other, outcome, gripped) = row, grip
+    if not measured or not same_ruler(measured[1], other[1]):
+        return False
+    if not one_item((measured, found), (other, outcome)):
+        return False
+    image = decode_image(before.get("window_b64"))
+    if image is None:
+        return False
+    frame = window(before)
+
+    def sampled(ruler, at):
+        upper = item_span_at(image, frame, ruler, at, 33, None)
+        return at[1] - frame["y"] + (33 if upper else ITEM_LOWER_PT)
+
+    head = measured[1].playhead.x - frame["x"] if measured[1].playhead else None
+    rows = sampled(measured[1], point), sampled(other[1], gripped)
+    return one_clip(before, image, measured[0], rows, measured[2], head)
+
+
 def measure_effect(before, after, grip, learned=None):
     """What changed between the looks before and after a drag gripped at `grip` (global points):
     {"changed": {key: +1 | -1 | 0}, "unchanged": [key, ...], "after": {key: value}}. The item's ends
@@ -293,7 +389,9 @@ def measure_effect(before, after, grip, learned=None):
     (`learned` is None) also keeps the ruler the ends were measured on and the unnamed fields'
     frames; a replay passes what was learned, so a moved window is reprojected and fields are
     matched by place. A replay's grip off the learned row (`ITEM_ROW_PT`) may hold another track's
-    item: that item is measured too, and any change of it is `grip_item_changed`."""
+    item: that item is measured too, and any change of it is `grip_item_changed`, unless the look
+    before proves it the learned row's own item, one continuous clip gripped lower down, and both
+    looks agree (`same_clip`, v0.1.7): then the learned row already reports its change."""
     old, new = effect_reading(before), effect_reading(after)
     keys = comparable(old, new, learned.get("fields") if learned else None)
     changed, unchanged = {}, []
@@ -306,6 +404,7 @@ def measure_effect(before, after, grip, learned=None):
     reference = learned.get("ruler") if learned else None
     at = measured_point(before, grip, reference) if window_of(before) else grip
     measured = item_measure(before, at, reference)
+    found = None
     if measured:
         ends, ruler, _ = measured
         if learned is None:
@@ -326,10 +425,10 @@ def measure_effect(before, after, grip, learned=None):
         # Gemini r29 nit: the learned row alone would miss an edit of the item the grip holds.
         other = item_measure(before, grip, reference)
         if other:
-            found = item_after(before, after, other, grip, reference)
-            if found and (found[0] == "lost" or any(
-                abs(a - b) > ITEM_TOLERANCE_PT for a, b in zip(other[0], found[1], strict=True)
-            )):
+            outcome = item_after(before, after, other, grip, reference)
+            if outcome and (outcome[0] == "lost" or any(
+                abs(a - b) > ITEM_TOLERANCE_PT for a, b in zip(other[0], outcome[1], strict=True)
+            )) and not same_clip(before, (measured, found, at), (other, outcome, grip)):
                 result["grip_item_changed"] = True
     if learned is None and same_fields(old.fields, new.fields) and old.fields:
         result["fields"] = [list(box) for box in old.fields]
@@ -338,14 +437,16 @@ def measure_effect(before, after, grip, learned=None):
 
 def effect_mismatch(learned, before, after, grip):
     """Why this drag's effect is not the learned one, or None:
-    - a value learned as unchanged that changed, or an item whose ends were learned unchanged
-      that is no longer on its row (`item_lost`);
+    - a value learned as unchanged that changed, or an item proved gone from its row
+      (`item_lost`) when no such departure was observed during learning;
     - a learned change in the other direction;
     - a learned app-reported change that did not happen, unless the value already showed what
       learning left (a trim already at the playhead);
     - a learned change of the item's ends that did not happen, both looks having measured them,
       unless an app-reported learned change was already reached that way (round 29: a missed trim
-      passed whenever no app value changed with it).
+      passed whenever no app value changed with it);
+    - an item on another track, under a grip off the learned row, that changed or left
+      (`grip_item_changed`), whatever learning measured of the item's ends (v0.1.7).
     A learned trim or move also requires a measurable end, with one legacy exception below.
     Occlusion is distinct from deletion."""
     return effect_verdict(learned, before, after, grip)[0]
@@ -414,6 +515,15 @@ def effect_verdict(learned, before, after, grip):
             ):
                 return dict(key=key, learned=sign, before=None, after="unmeasured"), None
             missing_end = True
+    if now.get("grip_item_changed"):
+        # Another track's item changed under the grip: no learned effect allows that (v0.1.7: with no
+        # item ends learned, it passed).
+        return dict(key="grip_item", learned="unchanged", before=None, after=None), reading
+    # An obscured ruler during learning can leave both end lists empty. Only an
+    # observed departure permits one on replay. A trim or occlusion alone never
+    # sets item_lost, which requires positive evidence of empty track.
+    if now.get("item_lost") and learned.get("item_lost") is not True:
+        return dict(key="item_lost", learned=False, before=False, after=True), reading
     if missing_end or any(
         key in learned.get("unchanged", ()) and key not in now["unchanged"] for key in ITEM_ENDS
     ):

@@ -252,7 +252,7 @@ def fade_out_ok(measured, seconds, tolerance=0.2):
         # A long flat black tail is an early finish. A short one is
         # plausible only when the approach to black has slowed down. Darker
         # clips reach black sooner in Shotcut's toe: 24 melt renders of the
-        # three weekly clips (handiwork-launch/drag/calib-r15) end in 2 to 8
+        # three weekly clips in Shotcut 26.11.15 end in 2 to 8
         # black frames, at most 10.3% of the fade, entering black at 0.06 to
         # 0.31 of a mean step.
         and m["near_black_frames"] <= max(2, math.ceil(0.15 * m["frames"]))
