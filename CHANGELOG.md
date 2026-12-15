@@ -2,6 +2,15 @@
 
 All notable changes to Handiwork. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-15
+
+### Fixed
+- Handiwork can replay demonstrations in Calculator and TextEdit on macOS 26.6.2 when macOS cannot supply an optional button subrole or text area description. It still requires a separate label or identifier and stops on incomplete structural reads.
+- Local replay no longer says it is asking a model while checking the saved steps. The CLI now suggests what to check if it cannot read the window or the recorded steps no longer match.
+- Setup explains how to teach a task without a model. The [Calculator walkthrough](README.md#teach-it-by-showing) shows how to reuse the same actions on a different input.
+
+This is a source-only alpha. The limitations of 0.1.0 still apply.
+
 ## [0.1.0] - 2026-12-15
 
 The first public alpha of Handiwork, which began as the PHANTOM course project. Build it from source on an Apple silicon Mac running macOS 15 or later.
@@ -35,4 +44,5 @@ The repository first went public on 2026-12-11 as "Deftly" and was renamed to Ha
 - Teaching a new task can fail. In eight fresh Shotcut trials across development builds, three produced a verified skill. All nine subsequent replays passed. One needed a model call for repair.
 - If a notification covers a target, Handiwork can stop before clicking. Interrupting a drag may leave a partial edit in the target app.
 
+[0.1.1]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.1
 [0.1.0]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.0

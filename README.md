@@ -19,7 +19,7 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 - **Esc** cancels a plan;
 - a step it recognizes as sending, paying or deleting waits for you to press **Space**.
 
-> **[v0.1.0 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.0).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
+> **[v0.1.1 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.1).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
 
 ## Install
 
@@ -73,6 +73,17 @@ handiwork run "Turn on Dark Mode" --app "System Settings"
 `--app` brings the app to the front first. Handiwork replays a learned task if one matches; otherwise the model learns it, and the next run replays it. `handiwork skills` lists what it has learned, and `handiwork run --skill ID` replays one by its ID.
 
 ### Teach it by showing
+
+**Try a 20% discount in Calculator.** Choose **None** for the model during setup. Open Calculator in Basic mode and enter `85` before recording. Leave Autopilot off.
+
+1. Press **Option + Shift + R** and wait for **REC**. Click **×**, **0**, the decimal point, **8**, then **=**. The result should be **68**. Press **Option + Shift + R** again to stop.
+2. In Terminal, run `handiwork skills`. Copy the ID in the first column of the new Calculator row. Use it in place of `ID` in `handiwork skills show ID`. Check that you see five clicks.
+3. Clear Calculator and enter `120`. Run `handiwork run --skill ID --no-repair` from Terminal with your ID. Check the preview, then press **Space** to run it or **Esc** to cancel.
+4. Look for **96**. You supplied a new price. Handiwork repeated just the multiplication because you entered the first price before starting the recording.
+
+This example used an English-language Mac on macOS 26.6.2. If a dialog appears or a button cannot be verified, cancel and check the starting screen before retrying.
+
+**Record another task**
 
 1. Run `handiwork record start "Export the report as PDF"` and press Space on the bar that appears on your Mac. Or choose **Start Recording** in Handiwork's menu-bar menu (**⌥⇧R**), which starts at once.
 2. Do the task once, by hand.
