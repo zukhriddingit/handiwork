@@ -2,6 +2,7 @@ import os
 import plistlib
 import stat
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -266,6 +267,88 @@ def test_run_by_skill_id_uses_the_skills_app_and_name(monkeypatch):
     assert body["bundle_id"] == "com.example.x" and body["parameters"] == {"month": "July"}
     assert body["autopilot"] is False
     RunRequest.model_validate(body)
+
+
+@pytest.fixture
+def terminal(monkeypatch):
+    streams = Mock()
+    streams.stdin.isatty.return_value = streams.stdout.isatty.return_value = True
+    monkeypatch.setattr(cli, "sys", streams)
+    monkeypatch.setattr(cli, "run", lambda *a, **kw: pytest.fail("unexpected app launch"))
+
+
+def test_replay_chooses_the_listed_app_and_demands_approval(monkeypatch, capsys, terminal):
+    opened = []
+    monkeypatch.setattr(cli, "run", lambda argv, **kw: opened.append(argv))
+    skills = [
+        {"skill_id": "same", "name": "A\n\x1b[2J", "bundle_id": "org.example.a"},
+        {
+            "skill_id": "same",
+            "name": "Export",
+            "bundle_id": "org.example.b",
+            "page_origin": "https://example.com",
+            "parameters": [{"name": "file", "default": "secret_file"}],
+            "steps": [{"text": "secret_text"}],
+        },
+    ]
+    core = FakeCore(
+        {
+            ("GET", "/api/skills"): {"skills": skills},
+            ("POST", "/api/runs"): {"run_id": "r2"},
+            ("GET", "/api/runs/r2"): {"ok": True, "steps": [{}], "telemetry": {}},
+        }
+    )
+    monkeypatch.setattr(cli, "request", core)
+    monkeypatch.setattr("builtins.input", lambda question: " 2 ")
+    assert cli.main(["replay"]) == 0
+    output = capsys.readouterr().out
+    assert "Done: 1 step, no model calls." in output
+    assert "2. Export" in output and "org.example.b" in output
+    assert "https://example.com" in output and "1 step" in output
+    assert "\x1b" not in output and "A\n" not in output and "secret_" not in output
+    assert "saved values" in output and "Space" in output
+    assert opened == [["/usr/bin/open", "-b", "org.example.b"]]
+    (body,) = [body for method, _, body in core.calls if method == "POST"]
+    assert body["skill_id"] == "same" and body["prompt"] == "Export"
+    assert body["bundle_id"] == "org.example.b"
+    assert body["autopilot"] is False and body["allow_heal"] is False
+    RunRequest.model_validate(body)
+
+
+@pytest.mark.parametrize("answer", ["0", "-1", "2", "one", "9" * 5000, "", None])
+def test_replay_never_guesses_a_selection(monkeypatch, terminal, answer):
+    def respond(question):
+        if answer is None:
+            raise EOFError
+        return answer
+
+    core = FakeCore({("GET", "/api/skills"): [{"skill_id": "id", "bundle_id": "com.example.app"}]})
+    monkeypatch.setattr(cli, "request", core)
+    monkeypatch.setattr("builtins.input", respond)
+    assert cli.main(["replay"]) == (2 if answer else 0)
+    assert len(core.calls) == 1
+
+
+def test_replay_cannot_fall_back_to_learning_a_deleted_task(monkeypatch, terminal):
+    task = {"skill_id": "id", "bundle_id": "com.example.app"}
+    core = FakeCore({("GET", "/api/skills"): lambda n: [task] if n == 1 else []})
+    monkeypatch.setattr(cli, "request", core)
+    monkeypatch.setattr("builtins.input", lambda question: "1")
+    assert cli.main(["replay"]) == 1
+    assert len(core.calls) == 2
+
+
+def test_replay_explains_how_to_teach_if_empty(monkeypatch, terminal, capsys):
+    monkeypatch.setattr(cli, "request", FakeCore({("GET", "/api/skills"): []}))
+    assert cli.main(["replay"]) == 0
+    assert "Option-Shift-R" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("stream", ["stdin", "stdout"])
+def test_replay_requires_an_interactive_terminal(monkeypatch, terminal, stream):
+    getattr(cli.sys, stream).isatty.return_value = False
+    monkeypatch.setattr(cli, "request", FakeCore({}))
+    assert cli.main(["replay"]) == 2
 
 
 def test_run_rejects_a_bad_param_and_an_empty_task(monkeypatch):
@@ -594,3 +677,60 @@ def test_completion_wait_respects_a_short_deadline_then_collects_the_abort(monke
         ("POST", "/api/runs/limited/abort"),
         ("GET", "/api/runs/limited?wait_ms=500"),
     ]
+
+
+def test_replay_with_summaries_refuses_a_recording_replaced_during_selection(monkeypatch, terminal, capsys):
+    task = {"skill_id": "id", "bundle_id": "com.example.app", "step_count": 7, "parameter_count": 1}
+    core = FakeCore({("GET", "/api/skills"): lambda n: [task | {"version": n}]})
+    monkeypatch.setattr(cli, "request", core)
+    monkeypatch.setattr("builtins.input", lambda question: "1")
+    assert cli.main(["replay"]) == 1
+    assert [path for _, path, _ in core.calls] == [
+        "/api/skills?summary=true", "/api/skills?summary=true&skill_id=id"
+    ]
+    output = capsys.readouterr().out
+    assert "7 steps" in output and "changed" in output
+
+
+def test_skills_list_accepts_summary_counts(monkeypatch, capsys):
+    task = {"skill_id": "id", "name": "Export", "bundle_id": "com.example.x", "step_count": 5, "runs": 4}
+    monkeypatch.setattr(cli, "request", FakeCore({("GET", "/api/skills?summary=true"): [task]}))
+    assert cli.main(["skills"]) == 0
+    assert "5 steps, 4 runs" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("count", [13, 51])
+def test_replay_handles_long_skills_before_starting(monkeypatch, terminal, count):
+    task = {"skill_id": "id", "bundle_id": "com.example.app", "step_count": count}
+    core = FakeCore({("GET", "/api/skills"): [task]})
+    monkeypatch.setattr(cli, "request", core)
+    monkeypatch.setattr("builtins.input", lambda question: "1")
+    limits = []
+    monkeypatch.setattr(cli, "cmd_run", lambda args, env, selection: limits.append(args.max_steps) or 0)
+    assert cli.main(["replay"]) == (0 if count == 13 else 1)
+    assert limits == ([13] if count == 13 else [])
+
+
+def test_replay_missing_app_never_starts_a_run(monkeypatch, terminal, capsys):
+    def missing(argv, check, timeout):
+        assert check and timeout > 0
+        raise cli.subprocess.CalledProcessError(1, argv)
+
+    task = {"skill_id": "id", "bundle_id": "com.example.missing", "step_count": 2}
+    monkeypatch.setattr(cli, "request", FakeCore({("GET", "/api/skills"): [task]}))
+    monkeypatch.setattr(cli, "run", missing)
+    monkeypatch.setattr("builtins.input", lambda question: "1")
+    assert cli.main(["replay"]) == 1
+    assert "No task was started" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("saved", [None, "local", "anthropic", "openai", "none"])
+def test_model_default_teaches_locally_and_preserves_existing_settings(env, monkeypatch, saved):
+    file = paths.core_env_file(env)
+    if saved:
+        paths.write_private(file, f"HANDIWORK_VLM={saved}\n")
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda question: "")
+    monkeypatch.setattr(cli, "secret", lambda question: pytest.fail("unexpected API key prompt"))
+    assert cli.configure_model(env) is (saved is None)
+    assert cli.read_env_file(file) == {"HANDIWORK_VLM": saved or "none"}

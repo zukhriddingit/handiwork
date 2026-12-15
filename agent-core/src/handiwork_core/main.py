@@ -739,8 +739,8 @@ def create_app():
         return await clear_state(benchmark_only=True, skills=True, memory=True, runs=True)
 
     @app.get("/api/skills")
-    async def skills():
-        return app.state.service.store.skills()
+    async def skills(summary: bool = False, skill_id: str | None = None):
+        return app.state.service.store.skills(summary=summary, skill_id=skill_id)
 
     @app.get("/api/memory")
     async def memory():

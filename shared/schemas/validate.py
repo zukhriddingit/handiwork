@@ -88,7 +88,10 @@ def check_fixtures() -> list[str]:
     )
     out += problems(validator("run.schema.json#/$defs/eval_row"), runs["eval_row"], "eval_row")
     out += problems(validator("run.schema.json#/$defs/health"), runs["health"], "health")
-    for name in ("run_progress", "conflict", "abort_response", "record_request", "record_started", "recorded_skill"):
+    for name in (
+        "run_query", "skills_query", "skill_summary", "run_progress", "conflict",
+        "abort_response", "record_request", "record_started", "recorded_skill",
+    ):
         out += problems(validator(f"run.schema.json#/$defs/{name}"), runs[name], name)
     out += problems(
         validator("mock_script.schema.json"),

@@ -18,6 +18,85 @@
         "healed"
       ]
     },
+    "run_query": {
+      "type": "object",
+      "description": "Decoded query for GET /api/runs/{run_id}. Wait for this active run to finish for up to wait_ms milliseconds. A timeout returns progress and leaves the run intact. The default returns immediately.",
+      "properties": {
+        "wait_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500,
+          "default": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "skills_query": {
+      "type": "object",
+      "description": "Decoded query for GET /api/skills. The default returns full skill documents. With summary=true the result is an array of skill_summary objects. An optional exact skill_id filter applies across apps.",
+      "properties": {
+        "summary": {
+          "type": "boolean",
+          "default": false
+        },
+        "skill_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "skill_summary": {
+      "type": "object",
+      "description": "Saved task metadata without actions, parameter values or window contents.",
+      "required": [
+        "bundle_id",
+        "skill_id",
+        "version",
+        "name",
+        "page_origin",
+        "parameter_count",
+        "step_count",
+        "runs"
+      ],
+      "properties": {
+        "bundle_id": {
+          "type": "string"
+        },
+        "skill_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "page_origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parameter_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "step_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "run_request": {
       "description": "Body of POST /api/run. The call returns when the task finishes, fails, or hits max_steps. The app under test must already be frontmost.",
       "type": "object",

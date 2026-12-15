@@ -774,3 +774,20 @@ def test_completion_wait_does_not_hold_an_approval_prompt(client, observation, m
         assert body(response, 202, RunProgress)["needs_space"]
         body(client.post(f"/api/runs/{rid}/abort"), 202, AbortResponse)
         assert finished(client, rid)["error"] == "CALLER_ABORT"
+
+
+def test_skill_summary_excludes_actions_and_filters_only_the_requested_id(client):
+    skill = json.loads((SCHEMAS / "fixtures/skill_example.json").read_text())
+    other = skill | {"skill_id": "other", "name": "A second task"}
+    store = client.app.state.service.store
+    for item in (skill, other):
+        client.portal.call(store.save, item, item["skill_id"], {"defaults": {"filename": "private"}})
+    assert client.get("/api/skills").json() == [other, skill]
+    rows = client.get("/api/skills?summary=true").json()
+    assert [row["skill_id"] for row in rows] == ["other", skill["skill_id"]]
+    examples = json.loads((SCHEMAS / "fixtures/run_examples.json").read_text())
+    assert rows[1] == examples["skill_summary"]
+    assert client.get("/api/skills", params=examples["skills_query"]).json() == rows[1:]
+    assert client.get("/api/skills?summary=true&skill_id=other").json() == rows[:1]
+    assert client.get("/api/skills?skill_id=other").json() == [other]
+    assert client.get("/api/skills", params={"skill_id": "%"}).json() == []

@@ -30,11 +30,7 @@ cd handiwork
 ```
 
 `install.sh` checks your Mac, builds the menu-bar app into `~/Applications/Handiwork.app`, and installs the `handiwork` command. Then `handiwork setup` walks you through the rest. It first creates the private API token, then:
-1. **Model.** Handiwork needs a vision model to *learn* a new task or *repair* a step. Choose one of:
-   - Anthropic (Claude Haiku 5.5, recommended);
-   - OpenAI;
-   - a model server on your Mac;
-   - none: Handiwork then only replays tasks you teach it by showing.
+1. **Model.** Press Return on a new install to choose **None**. You can record a task by showing it and replay it locally without an API key. For learning from a prompt or repairing a changed step, choose Anthropic, OpenAI or a model server on your Mac. Change this later with `handiwork model`. On an existing install, Return keeps your saved choice.
 2. **Autopilot**, off by default. Off, every plan waits for Space. On, safe steps run by themselves.
 3. **Start at login**.
 4. **Permissions.** Turn on Handiwork under System Settings > Privacy & Security > **Accessibility** and **Screen Recording**.
@@ -77,11 +73,13 @@ handiwork run "Turn on Dark Mode" --app "System Settings"
 **Try a 20% discount in Calculator.** Choose **None** for the model during setup. Open Calculator in Basic mode and enter `85` before recording. Leave Autopilot off.
 
 1. Press **Option + Shift + R** and wait for **REC**. Click **×**, **0**, the decimal point, **8**, then **=**. The result should be **68**. Press **Option + Shift + R** again to stop.
-2. In Terminal, run `handiwork skills`. Copy the ID in the first column of the new Calculator row. Use it in place of `ID` in `handiwork skills show ID`. Check that you see five clicks.
-3. Clear Calculator and enter `120`. Run `handiwork run --skill ID --no-repair` from Terminal with your ID. Check the preview, then press **Space** to run it or **Esc** to cancel.
+2. Clear Calculator and enter `120`. In Terminal, run `handiwork replay`. Choose the number next to the five-step Calculator recording. Press Return with a blank answer to cancel.
+3. Check the plan shown over Calculator. Press **Space** to approve or **Esc** to cancel. Keep your hands off the mouse while it runs.
 4. Look for **96**. You supplied a new price. Handiwork repeated just the multiplication because you entered the first price before starting the recording.
 
 This example used an English-language Mac on macOS 26.6.2. If a dialog appears or a button cannot be verified, cancel and check the starting screen before retrying.
+
+`handiwork replay` uses the recorded values and always asks for approval, even with Autopilot on. It stops if the saved steps need model repair. For scripts, use `handiwork skills` to find the ID, `handiwork skills show ID` to inspect it, and `handiwork run --skill ID --ask --no-repair` to replay with the same safeguards.
 
 **Record another task**
 
@@ -101,6 +99,7 @@ From then on, the task replays with no model call, even with no model set up. Ty
 |---|---|
 | `handiwork setup` | First-run setup; safe to run again |
 | `handiwork run "TASK" [--app APP]` | Does a task: replays a learned skill, or learns it |
+| `handiwork replay` | Choose a saved task by number and approve a local replay without model repair |
 | `handiwork record start "NAME"` / `stop` | Learns a task by watching you do it once |
 | `handiwork status` | What is running, permissions, model, Autopilot |
 | `handiwork doctor` | Checks everything and says how to fix what isn't right |
