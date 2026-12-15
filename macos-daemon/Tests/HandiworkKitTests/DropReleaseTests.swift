@@ -37,6 +37,8 @@ struct DropReleaseTests {
                            "judgedButton", "editor", "buttonAncestor", "listAncestor", "dynamicBeneath",
                            "textBeneath", "staleMiss", "outsideWindow", "noFacts", "noActions", "noAncestors",
                            "beneathUnfinished", "settable", "settableUnread", "gap", "trash"]
+    // Swift 6.0 crashes when expanding a trailing closure inside @Test(arguments:).
+    static let nonTrashRefusals = refusals.filter { $0 != "trash" }
 
     static func variant(_ name: String) -> InputFocus {
         var hit = tooltip()
@@ -84,7 +86,7 @@ struct DropReleaseTests {
     }
 
     // A destructive word is refused by `Drag.dropRefusal`, before the press, not by this rule.
-    @Test(arguments: refusals.filter { $0 != "trash" })
+    @Test(arguments: nonTrashRefusals)
     func notInert(_ name: String) {
         #expect(!Drag.inertText(Self.variant(name), at: end, window: window), "\(name)")
     }

@@ -100,7 +100,13 @@ import Testing
     }
 
     @Test func largeResponsiveWindowHasItsOwnBudget() {
-        let root = Element("AXWindow", children: (1..<600).map { _ in Element("AXButton", delay: 0.0035) })
+        // Preserve 599 × 3.5 ms of simulated AX work. Hundreds of short system sleeps can
+        // round up past the walk deadline on a loaded CI VM. Pay the same delay in batches.
+        let buttons = (1..<600).map { index in
+            let batch = index % 30 == 0 ? 30 : (index == 599 ? 29 : 0)
+            return Element("AXButton", delay: Double(batch) * 0.0035)
+        }
+        let root = Element("AXWindow", children: buttons)
         AXWalkBudget.$current.withValue(AXWalkBudget(until: .now + ObservationLimit.walk)) {
             let part = AXTreeBuilder.build(roots: [(root, .window)], maxDepth: 40, maxNodes: 600)
             #expect(!part.truncated && part.nodes.count == 600)

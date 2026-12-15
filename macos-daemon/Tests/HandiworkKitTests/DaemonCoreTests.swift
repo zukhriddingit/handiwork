@@ -101,7 +101,8 @@ struct DaemonCoreTests {
         h.core.resolvePreview(approved: true, reason: .autopilot)
         h.deliver(stepJSON(confirmed: false))
         #expect(await h.waitUntil { h.sink.results.first?.ok == true })
-        let press = try #require(h.actuator.presses.first ?? nil)
+        let firstPress: PressJudgement? = h.actuator.presses.first ?? nil
+        let press = try #require(firstPress)
         #expect(press.fastGlide)
         h.deliver(previewJSON(plan: "next", autoConfirm: true))
         #expect(h.core.preview?.policy == .autoConfirm(delay: 0.1))
