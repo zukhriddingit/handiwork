@@ -216,6 +216,10 @@ EFFECT_STEADY_READS = 3
 EFFECT_STEADY_S = 0.8
 # Looks are spaced so that three span EFFECT_STEADY_S, with 20 ms for the daemon's jitter.
 EFFECT_SPACING_S = EFFECT_STEADY_S / (EFFECT_STEADY_READS - 1) + 0.02
+# v0.1.7: the span is screen time, which the core never sees. A look was captured no later than it
+# arrived and no earlier than it was asked for, so the span runs from the first look's arrival to the
+# last look's request. The look that can complete it is asked for this long after the span is due.
+EFFECT_SPAN_SLACK_S = 0.005
 POSTCONDITION_WAIT_S = 1.5  # seconds a replayed step waits for its postcondition text
 VALUE_CAP = 200  # the daemon sends at most this many characters of a field's value
 # The daemon shows an autopilot plan for 0.4 s (ConfirmationPolicy.autopilotDelay). A plan still on
@@ -1334,7 +1338,7 @@ class Run:
         sim = getattr(self.session, "hello", {}).get("daemon_version", "").startswith("sim-")
         looks = 0
         if VISUAL_SETTLE_S and not sim:
-            steady = []  # (taken, reading) of the latest complete, equal readings
+            steady = []  # (arrived, reading) of the latest complete, equal readings
             due = time.monotonic() + VISUAL_SAMPLE_S
             for _ in range(EFFECT_READS):
                 await asyncio.sleep(max(0.0, due - time.monotonic()))
@@ -1357,13 +1361,16 @@ class Run:
                 if steady and steady[-1][1] != sample:
                     steady = []
                 steady.append((taken, sample))
-                if len(steady) >= EFFECT_STEADY_READS and taken - steady[0][0] >= EFFECT_STEADY_S:
+                # Screen time (EFFECT_SPAN_SLACK_S): the first look's arrival to this look's request.
+                if len(steady) >= EFFECT_STEADY_READS and asked - steady[0][0] >= EFFECT_STEADY_S:
                     if verdict is not None:
                         break  # a steady mismatch before the redraw: the settled look decides
                     settled = asked >= self.redraw_until
                     if not settled:
                         self.fresh = False
                     return None, looks, settled
+                if len(steady) >= EFFECT_STEADY_READS - 1:
+                    due = max(due, steady[0][0] + EFFECT_STEADY_S + EFFECT_SPAN_SLACK_S)
         await self.refresh(include)
         looks += 1
         if not complete_tree(self.obs) or not self.obs.get("window_b64"):

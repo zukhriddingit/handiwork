@@ -103,8 +103,21 @@ struct DaemonCoreTests {
         #expect(await h.waitUntil { h.sink.results.first?.ok == true })
         let firstPress: PressJudgement? = h.actuator.presses.first ?? nil
         let press = try #require(firstPress)
-        #expect(press.fastGlide)
+        // v0.1.7: the first plan keeps the 120 ms approach, like its 400 ms preview.
+        #expect(!press.fastGlide)
+        // Only a plan whose every step returned ok is continued (v0.1.7, second pass).
+        h.deliver(stepJSON(id: "e2", step: "s2", confirmed: false))
+        #expect(await h.waitUntil { h.sink.results.count == 2 && h.sink.results.last?.ok == true })
         h.deliver(previewJSON(plan: "next", autoConfirm: true))
+        #expect(h.core.preview?.policy == .autoConfirm(delay: 0.1))
+        h.core.resolvePreview(approved: true, reason: .autopilot)
+        h.deliver(stepJSON(id: "continuing", plan: "next", confirmed: false))
+        #expect(await h.waitUntil { h.sink.results.count == 3 && h.sink.results.last?.ok == true })
+        let continuingPress: PressJudgement? = h.actuator.presses.last ?? nil
+        #expect(try #require(continuingPress).fastGlide)
+        h.deliver(stepJSON(id: "continuing-2", plan: "next", step: "s2", confirmed: false))
+        #expect(await h.waitUntil { h.sink.results.count == 4 && h.sink.results.last?.ok == true })
+        h.deliver(previewJSON(plan: "cancelled", autoConfirm: true))
         #expect(h.core.preview?.policy == .autoConfirm(delay: 0.1))
         #expect(h.hotkeys.registered == [.escape])
         h.core.hotkeyPressed(.escape)
@@ -114,7 +127,9 @@ struct DaemonCoreTests {
         #expect(h.core.preview?.policy == .autoConfirm(delay: 0.4))
         h.core.resolvePreview(approved: true, reason: .autopilot)
         h.deliver(stepJSON(id: "again", plan: "another", confirmed: false))
-        #expect(await h.waitUntil { h.sink.results.count == 2 })
+        #expect(await h.waitUntil { h.sink.results.count == 5 })
+        let afterEscPress: PressJudgement? = h.actuator.presses.last ?? nil
+        #expect(try #require(afterEscPress).fastGlide == false)
         h.deliver(previewJSON(plan: "held", autoConfirm: true, risks: [.destructive]))
         #expect(h.core.preview?.policy == .awaitUser(.destructive))
         #expect(h.hotkeys.registered == [.escape, .space])

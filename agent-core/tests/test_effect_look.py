@@ -90,12 +90,13 @@ async def test_steady_pass_needs_three_reads_over_the_span(clock):
     taken = run.session.taken
     assert taken[-1] - taken[0] >= runner.EFFECT_STEADY_S
     assert run.fresh is False
-    # The added latency per drag: about 1.23 s after the ACK, against 0.51 s for round 29's two
-    # looks (the first at the ACK) with the same daemon.
+    # The added latency per drag: about 1.32 s after the ACK, against 0.51 s for round 29's two
+    # looks (the first at the ACK) with the same daemon. v0.1.7: the third look is asked for once
+    # the span of screen time is due (the first look's arrival plus EFFECT_STEADY_S), not 1.23 s.
     assert clock.now == pytest.approx(
-        runner.VISUAL_SAMPLE_S + 3 * LATENCY + 2 * (runner.EFFECT_SPACING_S - LATENCY)
+        runner.VISUAL_SAMPLE_S + LATENCY + runner.EFFECT_STEADY_S + runner.EFFECT_SPAN_SLACK_S + LATENCY
     )
-    assert 1.1 < clock.now < 1.3
+    assert 1.2 < clock.now < 1.35
 
 
 async def test_stable_reads_after_the_deadline_stay_fresh(clock):
@@ -193,3 +194,61 @@ async def test_sim_daemon_takes_the_settled_look(clock):
     run = run_on(clock, lambda t: look("pass"))
     run.session.hello = dict(daemon_version="sim-1")
     assert await run.effect_look(judge) == (None, 1, True)
+
+
+class StaggeredDaemon(Daemon):
+    """Each look is captured `capture` s after it is asked for and arrives `back` s after it is
+    asked for, per look in order, then at the usual latency: what a look shows is the screen at its
+    capture time, which the core never learns."""
+
+    def __init__(self, clock, script, latencies):
+        super().__init__(clock, script)
+        self.latencies, self.captured = list(latencies), []
+
+    async def observe(self, include):
+        capture, back = self.latencies.pop(0) if self.latencies else (LATENCY / 2, LATENCY)
+        asked = self.clock.now
+        self.captured.append(round(asked + capture, 3))
+        shown = self.script(asked + capture)
+        self.clock.now = asked + back
+        self.taken.append(round(self.clock.now, 3))
+        return shown
+
+
+# v0.1.7: read 1 captured late (slow), read 2 fast, read 3 captured at once but arriving late.
+# Their arrivals span 0.92 s; the screens they show span 0.45 s.
+VARIABLE = [(0.40, 0.42), (0.02, 0.05), (0.01, 0.50)]
+
+
+async def test_late_arrivals_cannot_stretch_the_steady_span(clock):
+    """v0.1.6 measured the span between arrivals and passed at the third read, 0.45 s of screen time
+    after the first. Now the three equal readings must span EFFECT_STEADY_S of screen time: from the
+    latest the first could have been captured (its arrival) to the earliest the last could (its
+    request)."""
+    run = run_on(clock, lambda t: look("pass"))
+    run.session = StaggeredDaemon(clock, lambda t: look("pass"), VARIABLE)
+    verdict, looks, settled = await run.effect_look(judge)
+    assert verdict is None and not settled
+    captured = run.session.captured
+    assert captured[-1] - captured[-looks] >= runner.EFFECT_STEADY_S
+
+
+async def test_late_arrivals_cannot_hide_a_late_change(clock):
+    """The same reads, and the wrong edit paints 1.3 s after the ACK: v0.1.6 passed before it."""
+    script = lambda t: look("pass" if t < 1.3 else "trimmed")  # noqa: E731
+    run = run_on(clock, script)
+    run.session = StaggeredDaemon(clock, script, VARIABLE)
+    verdict, _, settled = await run.effect_look(judge)
+    assert verdict == dict(key="trimmed") and settled
+
+
+async def test_typical_latency_still_passes_in_three_reads(clock):
+    """At the usual ~120 ms per look, wherever in it the capture falls, three reads still pass."""
+    for capture in (0.0, LATENCY / 2, LATENCY):
+        clock.now = 0.0
+        run = run_on(clock, lambda t: look("pass"))
+        run.session = StaggeredDaemon(clock, lambda t: look("pass"), [(capture, LATENCY)] * 3)
+        verdict, looks, settled = await run.effect_look(judge)
+        assert (verdict, looks, settled) == (None, runner.EFFECT_STEADY_READS, False)
+        assert run.session.captured[-1] - run.session.captured[0] >= runner.EFFECT_STEADY_S
+        assert clock.now < 1.4
