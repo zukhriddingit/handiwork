@@ -598,6 +598,17 @@ def cmd_connect(args, env=None):
     return status
 
 
+def first_replay():
+    say("Try taking 20% off a price in Calculator. No model or API key needed.")
+    say("  1. In Basic mode, enter 85 before recording. Press Option-Shift-R and wait for REC.")
+    say("  2. Click ×, 0, the decimal separator, 8, then =. Check for 68.")
+    say("  3. Press Option-Shift-R again to save. Clear Calculator and enter 120.")
+    say("  4. Keep Calculator in front. In Handiwork’s menu choose Replay in This App…")
+    say("  5. Choose the five-step recording. Review the plan. Space runs it and Esc cancels.")
+    say("Keep the mouse still during replay. The result should be 96.")
+    say("You can also run `handiwork replay` in Terminal to pick a task by number.")
+
+
 def cmd_setup(args, env=None):
     say(f"Handiwork {__version__} setup. Safe to run again; it keeps what you already set.")
     if not app_path(env).exists():
@@ -630,8 +641,9 @@ def cmd_setup(args, env=None):
     heading("5. Permissions")
     say("Handiwork reads the screen through Accessibility and Screen Recording, and only acts when asked.")
     try:
-        wait_for_permissions(env)
+        ready = wait_for_permissions(env)
     except KeyboardInterrupt:
+        ready = False
         say("\nSkipped. `handiwork doctor` checks the permissions later.")
 
     heading("6. Coding agents")
@@ -644,12 +656,14 @@ def cmd_setup(args, env=None):
         say("No Claude Code or Codex found. Later: `handiwork connect claude`, `handiwork connect codex`,")
         say("or `handiwork connect print` for any other MCP client.")
 
-    heading("Done")
-    say("Try teaching on a disposable file. Press Option-Shift-R in your app and wait for REC.")
-    say("Do the task once, then press Option-Shift-R again to save it.")
-    say("Restore the starting screen. In Terminal run `handiwork replay` and choose your task by number.")
-    say("Review the plan. Press Space to approve or Esc to cancel.")
-    say("`handiwork status` shows how it is doing; `handiwork doctor` checks everything.")
+    if ready:
+        heading("Teach your first task")
+        first_replay()
+    else:
+        heading("Finish setup before recording")
+        say("Allow Accessibility and Screen Recording for Handiwork. Relaunch it if prompted.")
+        say("Run `handiwork doctor` to check both permissions, then `handiwork replay` to get started.")
+    say("Run `handiwork status` to check the app and core.")
     if not shutil.which("handiwork"):
         say("\nTo use `handiwork` here, open a new terminal window, or run:")
         say(f'  export PATH="{Path(sys.argv[0]).resolve().parent}:$PATH"')
@@ -988,7 +1002,8 @@ def cmd_replay(args, env=None):
         return 2
     skills = saved_skills(env)
     if not skills:
-        say("No saved tasks yet. Press Option-Shift-R in an app, do the task, then press it again.")
+        say("No saved tasks yet.")
+        first_replay()
         return 0
 
     def label(text):

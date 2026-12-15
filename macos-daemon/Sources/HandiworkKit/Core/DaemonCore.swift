@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 public enum DaemonInfo {
-    public static let version = "0.1.3"
+    public static let version = "0.1.4"
 }
 
 /// The daemon's brain: routes core messages, owns the plan/confirmation state machine, the local
