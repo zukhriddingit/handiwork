@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 public enum DaemonInfo {
-    public static let version = "0.1.2"
+    public static let version = "0.1.3"
 }
 
 /// The daemon's brain: routes core messages, owns the plan/confirmation state machine, the local
@@ -267,6 +267,9 @@ public final class DaemonCore {
 
     // Overlay state
     public private(set) var coreHalo: HaloState = .idle
+    // A save confirmation is a short notice. It must not keep the core busy
+    // until a different task happens to send a new halo.
+    private var readyUntil: TimeInterval?
     public private(set) var shownHalo: HaloState = .idle
     private var locallyExecuting = false
     private var ghost: GhostGuideStepPayload?
@@ -331,6 +334,7 @@ public final class DaemonCore {
             lastTapStart = nil
         }
         let now = deps.clock.now()
+        if readyUntil != nil { updateHalo() }
         let retryDue = lastTapStart.map { now - $0 >= 5 } == true && !deps.probe.latch.isAvailable
         if ax, let startInputTaps, lastTapStart == nil || retryDue {
             lastTapStart = now
@@ -399,6 +403,8 @@ public final class DaemonCore {
 
     public func connectionDidClose() {
         isConnected = false
+        readyUntil = nil
+        coreHalo = .idle
         connectionGeneration = UUID()
         captures.removeAll()
         observedPID = nil
@@ -407,6 +413,7 @@ public final class DaemonCore {
         endPreview()
         endSession()
         clearOverlay(.all)
+        updateHalo()
         groundedFocus = nil
         clickedFocus = nil
         clickedField = nil
@@ -463,7 +470,8 @@ public final class DaemonCore {
             ghostInputReported = false
             deps.overlay.showGhostGuide(g)
         case .cursorHaloState(let h):
-            coreHalo = h.state
+            readyUntil = h.state == .compiledReady ? deps.clock.now() + 2 : nil
+            coreHalo = h.state == .compiledReady ? .idle : h.state
             updateHalo()
         case .observeRequest(let r):
             let sequence = reserveCapture(env.id)
@@ -578,6 +586,10 @@ public final class DaemonCore {
     }
 
     func showPreview(_ incoming: FlightPathPreviewPayload, id: String) {
+        if readyUntil != nil {
+            readyUntil = nil
+            updateHalo()
+        }
         var p = incoming
         // A new plan replaces whatever was on screen. A preview still waiting is answered
         // `superseded`; an approved plan gets nothing.
@@ -1483,7 +1495,10 @@ public final class DaemonCore {
     // MARK: - Halo
 
     private func updateHalo() {
-        let resolved = HaloResolver.resolve(coreState: coreHalo, frustration: frustration.score(at: deps.clock.now()),
+        let now = deps.clock.now()
+        if let deadline = readyUntil, now >= deadline { readyUntil = nil }
+        let state = readyUntil == nil ? coreHalo : .compiledReady
+        let resolved = HaloResolver.resolve(coreState: state, frustration: frustration.score(at: now),
                                             wasFrustrated: shownHalo == .frustrated, locallyExecuting: locallyExecuting)
         if resolved != shownHalo {
             if (resolved == .frustrated) != (shownHalo == .frustrated) { triggerTick() }

@@ -781,24 +781,32 @@ struct LiveWordsTests {
 
     @Test("a takeover during a tick of the press check ends it without another read")
     func takeoverDuringTick() async {
-        // A 20 ms tick; the takeover lands 5 ms into one (seventh Gemini review): in the wait for
-        // the page's lag, and in the retries of an unreadable element.
-        var config = InputActuator.Config()
-        config.tick = 0.02
-        config.webSettle = 0.005
+        // Drive both the web deadline and the takeover from the same test clock.
+        // A dispatch timer can run after the actuator has already woken on a busy Mac.
         for unreadable in [false, true] {
             let probe = FakeProbe(cursor: CGPoint(x: 0, y: 0))
             let latch = probe.latch
-            probe.onPointRead = { n in
-                if n == 1 { DispatchQueue.global().asyncAfter(deadline: .now() + 0.005) { latch.escape() } }
-                return unreadable ? nil : Self.web("Archive account")
+            let clock = TestClock()
+            let start = ContinuousClock.now
+            var config = InputActuator.Config()
+            config.tick = 0.02
+            config.webSettle = 0.005
+            config.pressNow = { start + .seconds(clock.now()) }
+            config.pressTick = { tick in
+                clock.advance(0.005)
+                latch.escape()
+                clock.advance(tick - 0.005)
             }
+            probe.onPointRead = { _ in unreadable ? nil : Self.web("Archive account") }
             if unreadable { probe.unreadablePointReads = 50 }
             let step = ExecuteStepPayload(planID: "p", stepID: "s", action: .click, x: 600, y: 0)
-            let r = await InputActuator(poster: RecordingPoster(probe: probe), probe: probe, config: config)
+            let poster = RecordingPoster(probe: probe)
+            let r = await InputActuator(poster: poster, probe: probe, config: config)
                 .perform(step, press: PressJudgement(judged: nil, approved: false, pid: 1))
+            #expect(clock.now() == config.tick)
             #expect(r == .aborted(.escape))
             #expect(probe.pointReadCount == 1, "unreadable \(unreadable)")
+            #expect(!poster.events.contains { if case .mouseDown = $0 { true } else { false } })
         }
     }
 
