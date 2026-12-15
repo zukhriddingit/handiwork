@@ -312,6 +312,8 @@ enum Drag {
 public actor InputActuator {
     public struct Config: Sendable {
         var windowList: @Sendable (CGPoint, pid_t) -> [DragWindow] = DragWindow.snapshot
+        // Read the same monotonic clock on the actuator and the WindowServer worker.
+        var windowListNow: @Sendable () -> ContinuousClock.Instant = { .now }
         var frontPID: @Sendable () -> pid_t? = { SystemInputProbe.fallbackPID }
         var dropFrame: @Sendable (InputFocus) -> CGRect? = { drop in
             let window = drop.ownWindow ?? drop.window
@@ -655,14 +657,16 @@ public actor InputActuator {
         case .unknown:
             // WindowServer is another process too. Stay on the 8 ms takeover
             // cadence even if listing its windows stalls. Use the reserved margin.
-            let deadline = clock.now + .milliseconds(Drag.windowListMs)
+            let deadline = config.windowListNow() + .milliseconds(Drag.windowListMs)
             let windows = Mutex<[DragWindow]?>(nil)
             DispatchQueue.global(qos: .userInitiated).async { [config] in
                 let list = config.windowList(end, drop.pid)
-                windows.withLock { $0 = clock.now <= deadline ? list : [] }
+                windows.withLock { $0 = config.windowListNow() <= deadline ? list : [] }
             }
-            while windows.withLock({ $0 == nil }), clock.now < deadline {
-                if let reason = await wait(until: min(deadline, clock.now + .milliseconds(8)), through: end) {
+            while windows.withLock({ $0 == nil }) {
+                let remaining = deadline - config.windowListNow()
+                guard remaining > .zero else { break }
+                if let reason = await wait(until: clock.now + min(remaining, .milliseconds(8)), through: end) {
                     return .aborted(reason)
                 }
             }

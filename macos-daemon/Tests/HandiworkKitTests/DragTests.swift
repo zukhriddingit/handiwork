@@ -218,12 +218,11 @@ struct DragTests {
         }
     }
 
-    // A burst of concurrent simulated window reads can deschedule even the 40 ms case
-    // past the real 96 ms deadline. Exercise the same deadline and all cases in sequence.
+    // Exercise both sides of the 96 ms deadline independently of VM scheduling.
     @Test(.serialized, arguments: ["image", "server", "menu", "sheet", "panel", "foreign", "behind", "button",
                       "web", "approvedChange", "approvedWeb", "missing", "ambiguous", "large", "switch",
                       "pointer", "fakePointer", "dock", "dockChanged", "ownAbove",
-                      "popup", "mainMenu", "status", "slow", "timeout", "takeover", "judgedButton"])
+                      "popup", "mainMenu", "status", "slow", "late", "timeout", "takeover", "judgedButton"])
     func stalledRelease(_ scenario: String) async throws {
         let probe = FakeProbe(cursor: start)
         let poster = RecordingPoster(probe: probe)
@@ -276,6 +275,15 @@ struct DragTests {
             : [overlay, new, target]
         var config = InputActuator.Config()
         let first = Mutex(true)
+        let epoch = ContinuousClock.now
+        let elapsed = Mutex(Duration.zero)
+        if scenario == "slow" || scenario == "late" {
+            config.windowListNow = {
+                // Bound the fake even if the worker never starts.
+                if ContinuousClock.now - epoch > .seconds(3) { return .now }
+                return epoch + elapsed.withLock { $0 }
+            }
+        }
         config.windowList = { _, pid in
             #expect(pid == 1)
             let initial = first.withLock { value in
@@ -290,11 +298,9 @@ struct DragTests {
                 probe.latch.move(dx: 19, dy: 0)
                 Thread.sleep(forTimeInterval: 0.15)
             }
-            // Use a monotonic timeout like the actuator. Wall-clock sleeps can be coalesced
-            // well past the deadline on a virtualized runner.
-            if scenario == "slow" {
-                _ = DispatchSemaphore(value: 0).wait(timeout: .now() + .milliseconds(40))
-            }
+            if scenario == "slow" { elapsed.withLock { $0 = .milliseconds(40) } }
+            if scenario == "late" { elapsed.withLock { $0 = .milliseconds(97) } }
+            // Also exercise an actual blocked worker and a takeover while it is blocked.
             if scenario == "timeout" { Thread.sleep(forTimeInterval: 0.15) }
             return after
         }
@@ -311,7 +317,7 @@ struct DragTests {
         } else if ["image", "server", "approvedWeb", "pointer", "large", "dock", "slow"].contains(scenario) {
             #expect(outcome == .completed(cursor: end))
             expectRelease(poster, at: end, flags: .maskAlternate)
-        } else if ["missing", "ambiguous", "ownAbove", "button", "web", "judgedButton", "timeout"].contains(scenario) {
+        } else if ["missing", "ambiguous", "ownAbove", "button", "web", "judgedButton", "timeout", "late"].contains(scenario) {
             // Nothing changed at the drop and no hand on the mouse, but the release could not be
             // proven safe: a refusal of the step (round 25), the drag cancelled at the grip.
             #expect(outcome == .aborted(.dropRefused), "\(scenario)")
