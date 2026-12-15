@@ -2860,6 +2860,7 @@ class Run:
                         release=landing.release, length_pt=landing.length_pt,
                     )
             elif step["action"] == "hover":
+                prior_hover = hovered
                 self.pending_hover = await asyncio.to_thread(
                     hover_reveal, hover_baseline, self.obs, target, previous=entry.observation,
                     calibrate=self.options["arm"] != PURE,
@@ -2869,6 +2870,8 @@ class Run:
                         if (previous and previous.action["action"] == "hover"
                                 and entry.observation.get("window_b64")):
                             entry.hover_baseline = hover_baseline
+                            if same_landing_view(self.obs):
+                                hovered.continue_search(prior_hover)
                         if last_landing:
                             hovered.suggest_correction(last_landing)
                     log_event(

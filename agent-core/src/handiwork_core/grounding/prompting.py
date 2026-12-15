@@ -381,11 +381,16 @@ def render_request(
         )
     schema = ACTION
     look = "the next screenshot" if pure else "the next close-up crop centered on the cursor"
+    hover_advice = (
+        "If repeated hovers found nothing, inspect a different visible control. Never drag blindly."
+        if hover and hover.repeated_miss
+        else "If nothing appeared, hover closer to the expected control instead of guessing."
+    )
     system += (
         '\nGrip 2–3 pt inside visible edges. Some handles, row actions and toolbars appear only on hover. '
         'Use action "hover" at the expected location (ax_id or full-window x,y, duration_ms 100–2000, '
         f'default 300). Inspect {look}, then target the revealed mark. '
-        'If nothing appeared, hover closer to the expected control instead of guessing. '
+        f'{hover_advice} '
         'After dragging to set an amount, look at where the edge or handle actually landed. '
         'Compare it with the scale or target before moving on. If it clearly fell short or went too far, '
         + (

@@ -46,6 +46,25 @@ class HoverReveal:
     correction_mark: int | None = None
     correction_advice: str = ""
     rulers: tuple[Ruler, ...] = ()
+    empty_count: int = 1
+    search_origin: tuple[float, float] | None = None
+
+    def continue_search(self, previous):
+        """Count local misses from a fixed origin. Small moves must not hide a loop or
+        accumulate into a warning on an entirely different part of the window."""
+        if (
+            not previous or self.boxes or self.broad_change or previous.boxes or previous.broad_change
+            or self.frame != previous.frame
+        ):
+            return
+        origin = previous.search_origin or (previous.x, previous.y)
+        if math.dist(origin, (self.x, self.y)) <= HOVER_RADIUS_PT / 2:
+            self.search_origin = origin
+            self.empty_count = previous.empty_count + 1
+
+    @property
+    def repeated_miss(self):
+        return self.empty_count >= 3 and not self.boxes and not self.broad_change
 
     def suggest_correction(self, landing):
         """Only the control near the measured grip should carry the original release advice."""
@@ -86,6 +105,12 @@ class HoverReveal:
                 return (
                     f"{where} changed a large area. No distinct hover control was identified. "
                     "Some hidden controls show only when the pointer is over them."
+                )
+            if self.repeated_miss:
+                return (
+                    f"{where} — nothing new appeared near the pointer in {self.empty_count} nearby hovers. "
+                    "Stop repeating this hover. A drag can move a handle away from its old position. "
+                    "Inspect the result in a visible panel or readout before attempting another edit."
                 )
             return (
                 f"{where} — nothing new appeared near the pointer. "

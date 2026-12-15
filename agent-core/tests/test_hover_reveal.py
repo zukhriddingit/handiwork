@@ -81,6 +81,29 @@ def test_circle_center_in_points(observation, scale, change):
     assert (box["w"], box["h"]) == pytest.approx((14, 14), abs=2)
 
 
+def test_repeated_empty_hovers_change_advice_without_inventing_a_mark(observation):
+    view = scene(observation)
+    args = dict(arm=HYBRID, task_id="x", prompt="Adjust the handle")
+    previous = None
+    for i, dx in enumerate((0, 17, 14, 18), 1):
+        miss = hover_reveal(view, view, Target(POINTER.x + dx, POINTER.y))
+        miss.continue_search(previous)
+        request = render_request(args, view, [], [], "next_action", i, hover=miss)
+        assert ("hover closer" in request.system) == (i < 3)
+        assert ("Stop repeating this hover" in request.prompt) == (i >= 3)
+        assert miss.empty_count == i and not miss.boxes
+        previous = miss
+    # A slow sweep, new window, revealed handle or changing panel begins a new search.
+    for changed in (
+        HoverReveal(POINTER.x + 32, POINTER.y, {}, miss.frame),
+        HoverReveal(POINTER.x, POINTER.y, {}, miss.frame | dict(x=0)),
+        hover_reveal(view, scene(observation, "circle"), POINTER),
+        hover_reveal(view, scene(observation, "panel"), POINTER),
+    ):
+        changed.continue_search(previous)
+        assert not changed.repeated_miss and changed.empty_count == 1
+
+
 @pytest.mark.parametrize("arm", [PURE, HYBRID])
 def test_no_reveal_and_skip_incompatible_images(observation, arm):
     before = scene(observation)
@@ -156,7 +179,7 @@ def test_guide_touching_handle_and_stale_hover_baseline(observation, scale, guid
         assert center(found.boxes[-1]) == pytest.approx((-242, 107), abs=1.5)
 
 
-@pytest.mark.parametrize("middle", ["near", "click", "far", "return", "replay"])
+@pytest.mark.parametrize("middle", ["near", "click", "far", "return", "replay", "miss"])
 def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middle):
     # A disappearing strip touches the handle. Comparing only adjacent looks merges them.
     bar, circle = scene(observation, "bar"), scene(observation, "circle")
@@ -164,6 +187,7 @@ def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middl
     requests = []
     middle_step = {
         "near": HOVER | dict(x=242 / 320),
+        "miss": HOVER | dict(x=242 / 320),
         "replay": HOVER | dict(x=242 / 320),
         "click": dict(action="click", ax_id=1),
         "far": HOVER | dict(x=100 / 320),
@@ -183,6 +207,8 @@ def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middl
             # A distant hover doesn't replace the baseline. The fresh look still
             # rules out a circle that was already there when the pointer returned.
             clean = scene(self.obs)
+            if middle == "miss":
+                return clean
             if self.replaying:
                 return [clean, circle, clean][self.stage].copy()
             second = bar if middle in ("near", "return", "replay") else circle
@@ -217,6 +243,7 @@ def test_hover_sequence_baseline(client, observation, monkeypatch, answer, middl
     assert looks.count(["window"]) == (2 if middle == "click" else 3)
     assert sum("crop" in look for look in looks) == 4
     prompt = requests[-1].prompt
+    assert ("Stop repeating this hover" in prompt) == (middle == "miss")
     if middle in ("near", "return"):
         assert "[-1]" in prompt and "[-2]" not in prompt
         assert "centered at (0.74375, 0.40000)" in prompt
