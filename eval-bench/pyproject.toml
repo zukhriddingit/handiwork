@@ -1,6 +1,6 @@
 [project]
 name = "handiwork-eval"
-version = "0.1.1"
+version = "0.1.2"
 description = "Handiwork ablation harness: drift sandboxes, 3-arm runner, analysis"
 requires-python = ">=3.12,<3.13"
 dependencies = [
