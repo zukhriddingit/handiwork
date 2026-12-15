@@ -7,7 +7,7 @@ from typing import ClassVar
 
 import jsonschema_rs
 from jsonschema import Draft202012Validator
-from pydantic import RootModel, model_validator
+from pydantic import RootModel, ValidationInfo, model_validator
 from referencing import Registry, Resource
 
 SCHEMA_FILES = ("ipc.schema.json", "run.schema.json", "skill.schema.json", "mock_script.schema.json")
@@ -48,19 +48,39 @@ def ipc_validator():
     return jsonschema_rs.Draft202012Validator(schema, offline=True)
 
 
+@cache
+def skill_validator():
+    """Resolve the saved skill’s selectors and drag limits from the bundled IPC schema."""
+    base = "https://handiwork.local/schemas/"
+    skill = registry().contents(base + "skill.schema.json")
+    ipc = registry().contents(base + "ipc.schema.json")
+    resources = jsonschema_rs.Registry([(ipc["$id"], ipc)])
+    return jsonschema_rs.Draft202012Validator(skill, registry=resources, offline=True)
+
+
 class Contract(RootModel[dict]):
     reference: ClassVar[str]
 
     @model_validator(mode="after")
-    def check_schema(self):
+    def check_schema(self, info: ValidationInfo):
         # Keep the same redacted error paths on invalid messages. Never propagate
         # a native conversion error containing user text or screenshot data.
-        if self.reference == "ipc.schema.json":
-            try:
-                if ipc_validator().is_valid(self.root):
-                    return self
-            except (TypeError, ValueError, OverflowError):
-                pass
+        try:
+            if self.reference == "ipc.schema.json" and ipc_validator().is_valid(self.root):
+                return self
+            # A prompt can load 20 saved skills. Compile their full schema once.
+            # Limit this path to JSON reads without a site. Native conversion can
+            # treat Python tuples as arrays, and regex whitespace rules differ for
+            # page_origin. Skill.check_dependencies still runs after either path.
+            if (
+                self.reference == "skill.schema.json"
+                and info.mode == "json"
+                and self.root.get("page_origin") is None
+                and skill_validator().is_valid(self.root)
+            ):
+                return self
+        except (TypeError, ValueError, OverflowError):
+            pass
         error = next(validator(self.reference).iter_errors(self.root), None)
         if error:
             # Error messages can otherwise include image data and arbitrary user text.
