@@ -19,7 +19,7 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 - **Esc** cancels a plan;
 - a step it recognizes as sending, paying or deleting waits for you to press **Space**.
 
-> **[v0.1.4 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.4).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
+> **[v0.1.5 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.5).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
 
 ## Install
 
@@ -215,6 +215,7 @@ Of arm C's 78 replays, 59 made **no model call**, and the other 19 were repaired
 make test        # every suite: schemas, Swift daemon, core, benchmark, MCP server
 make dev         # run the core and the daemon from the checkout
 make eval-sim    # the benchmark against a simulated Mac and a scripted model
+(cd agent-core && uv run python tools/bench_library.py)  # offline replay menu lookups
 (cd agent-core && uv run python tools/bench_ipc.py)  # offline message parsing and validation
 ```
 
