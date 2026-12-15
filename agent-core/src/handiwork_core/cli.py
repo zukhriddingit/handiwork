@@ -136,7 +136,7 @@ def model_summary(values):
         return f"OpenAI, {values.get('HANDIWORK_OPENAI_MODEL') or 'no model named'}"
     if mode == "local" or (mode == "auto" and values.get("LOCAL_VLM_URL")):
         return f"local server at {values.get('LOCAL_VLM_URL') or 'http://127.0.0.1:8080/v1'}"
-    return "none (replays learned tasks only)"
+    return "none (teach by showing and replay locally)"
 
 
 # ---------------------------------------------------------------- talking to the core
@@ -436,8 +436,8 @@ def configure_model(env=None):
     file = paths.core_env_file(env)
     current = read_env_file(file)
     say(f"Model now: {model_summary(current)}")
-    say("Handiwork uses a vision model to learn a new task and to repair a step when an app changes.")
-    say("A replay that needs no repair never calls a model.")
+    say("You can teach a task by showing it and replay it locally without an API key.")
+    say("A vision model can figure out a task from a prompt or repair a step when an app changes.")
     if not sys.stdin.isatty():
         say("Not an interactive terminal: run `handiwork model` in Terminal to choose one.")
         return False
@@ -447,7 +447,7 @@ def configure_model(env=None):
             f"Anthropic Claude ({ANTHROPIC_MODEL}), with your Anthropic API key (recommended)",
             "OpenAI, with your OpenAI API key and a vision model name",
             "A model server on this Mac (mlx-vlm, Ollama, LM Studio: OpenAI-compatible URL)",
-            "None: only replay tasks you teach by showing them",
+            "None (teach by showing and replay locally)",
             "Keep the current setting",
         ],
         default=5 if any(current.get(k) for k in MODEL_KEYS) else 1,
@@ -645,8 +645,11 @@ def cmd_setup(args, env=None):
         say("or `handiwork connect print` for any other MCP client.")
 
     heading("Done")
-    say('Try it: handiwork run "Turn on Dark Mode" --app "System Settings"')
-    say('Or teach a task: handiwork record start "What the task is", do it once, then handiwork record stop.')
+    say("Try teaching on a disposable file. Press Option-Shift-R in your app and wait for REC.")
+    say("Do the task once, then press Option-Shift-R again to save it.")
+    say("Run `handiwork skills` and copy the ID from the first column.")
+    say("Restore the starting screen and run `handiwork run --skill ID --no-repair` with your ID.")
+    say("Review the plan. If prompted, press Space to approve or Esc to cancel.")
     say("`handiwork status` shows how it is doing; `handiwork doctor` checks everything.")
     if not shutil.which("handiwork"):
         say("\nTo use `handiwork` here, open a new terminal window, or run:")
@@ -934,6 +937,10 @@ def cmd_skills(args, env=None):
 
 APP_DIRS = ("/Applications", "/System/Applications", "/System/Applications/Utilities", "~/Applications")
 RUN_ERROR_HINTS = {
+    "MISSING_AX_TREE": "Handiwork could not read all the controls. Check the app for open dialogs, "
+    "then run `handiwork doctor` to check permissions.",
+    "HEAL_DISABLED": "The saved steps no longer match and repair is off. Check for open dialogs "
+    "and restore the starting screen before retrying.",
     "WRONG_APP": "The app was not in front when Handiwork looked. Pass --app, or switch to it sooner.",
     "MODEL_NOT_CONFIGURED": "Learning a new task needs a model: run `handiwork model`. "
     "Learned tasks replay without one.",
@@ -999,8 +1006,11 @@ def follow_run(run_id, env=None, poll=0.5, timeout=600.0, clock=time.monotonic, 
                 told_space = False
             if state.get("phase") != phase:
                 phase = state.get("phase")
-                if phase in ("planning", "healing"):
-                    say("Asking the model…" if phase == "planning" else "Repairing a step that changed…")
+                if phase == "planning":
+                    # Planning can be entirely local, even with no model configured.
+                    say("Planning the next steps…")
+                elif phase == "healing":
+                    say("Repairing a step that changed…")
             if clock() > deadline and not aborted:
                 say("Taking too long; stopping it.")
                 request("POST", f"/api/runs/{run_id}/abort", env)

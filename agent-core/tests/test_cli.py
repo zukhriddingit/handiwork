@@ -57,8 +57,8 @@ def test_reading_settings_tolerates_quotes_exports_and_junk(tmp_path):
         ({"ANTHROPIC_API_KEY": "k"}, "Anthropic, claude-haiku-5-5"),
         ({"HANDIWORK_VLM": "openai", "HANDIWORK_OPENAI_MODEL": "m"}, "OpenAI, m"),
         ({"LOCAL_VLM_URL": "http://h:1/v1"}, "local server at http://h:1/v1"),
-        ({"HANDIWORK_VLM": "none", "ANTHROPIC_API_KEY": "k"}, "none (replays learned tasks only)"),
-        ({}, "none (replays learned tasks only)"),
+        ({"HANDIWORK_VLM": "none", "ANTHROPIC_API_KEY": "k"}, "none (teach by showing and replay locally)"),
+        ({}, "none (teach by showing and replay locally)"),
     ],
 )
 def test_the_model_summary_names_the_choice_and_never_a_key(values, summary):
@@ -272,6 +272,26 @@ def test_run_rejects_a_bad_param_and_an_empty_task(monkeypatch):
     monkeypatch.setattr(cli, "request", FakeCore({}))
     assert cli.cmd_run(run_args()) == 2
     assert cli.cmd_run(run_args(task=["x"], param=["novalue"])) == 2
+
+
+def test_local_replay_does_not_announce_a_model_call(monkeypatch, capsys):
+    polls = iter([
+        {"status": "running", "phase": "planning"},
+        {"status": "running", "phase": "planning"},
+        {"ok": False, "error": "MISSING_AX_TREE"},
+    ])
+    core = FakeCore({
+        ("GET", "/api/skills"): [{"skill_id": "s1", "name": "Cut", "bundle_id": "com.example.x"}],
+        ("POST", "/api/runs"): {"run_id": "local"},
+        ("GET", "/api/runs/local"): lambda n: next(polls),
+    })
+    monkeypatch.setattr(cli, "run", lambda args, **kw: None)
+    monkeypatch.setattr(cli, "request", core)
+    assert cli.cmd_run(run_args(skill="s1", no_repair=True)) == 1
+    out = capsys.readouterr().out
+    assert "model" not in out.lower()
+    assert out.count("Planning the next steps") == 1
+    assert "MISSING_AX_TREE" in out and "handiwork doctor" in out
 
 
 def test_ctrl_c_during_a_run_aborts_it_and_waits_for_the_end(monkeypatch):

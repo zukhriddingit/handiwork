@@ -105,19 +105,45 @@ struct LiveAXElement: PageTreeElement {
     /// The attributes in one call; nil for each one the element does not have.
     private func read(_ attributes: [String]) -> [CFTypeRef?]? {
         var raw: CFArray?
-        var values: [CFTypeRef?] = Array(repeating: nil, count: attributes.count)
-        guard AXWalkBudget.prepare(ref) else { return values }
+        guard AXWalkBudget.prepare(ref) else { return nil }
         let err = AXWalkBudget.checked(AXUIElementCopyMultipleAttributeValues(ref, attributes as CFArray, [], &raw))
         if err == .invalidUIElement { return nil }
         AXWalkBudget.structural(err, required: true)
-        if err == .success, let arr = raw as? [CFTypeRef] {
+        return Self.decode(attributes, raw: err == .success ? raw as? [CFTypeRef] : nil)
+    }
+
+    /// macOS can return a successful batch with an error in a single optional field.
+    /// Calculator's named toolbar buttons fail AXSubrole and TextEdit's identified
+    /// text area fails AXDescription. Neither hides a child or a window. Keep the
+    /// node, leave that field absent and still require its independent identity.
+    static func decode(_ attributes: [String], raw: [CFTypeRef]?) -> [CFTypeRef?]? {
+        var values: [CFTypeRef?] = Array(repeating: nil, count: attributes.count)
+        if let arr = raw {
             if arr.count != values.count { AXWalkBudget.structural(.failure) }
+            func named(_ field: String) -> Bool {
+                guard let i = attributes.firstIndex(of: field), i < arr.count,
+                      let text = AXValueText.string(arr[i]) else { return false }
+                return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
             for (i, v) in arr.prefix(values.count).enumerated() {
                 // Missing attributes come back as an AXValue of type .axError.
                 if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError {
                     var error = AXError.failure
-                    AXValueGetValue(v as! AXValue, .axError, &error)
+                    guard AXValueGetValue(v as! AXValue, .axError, &error) else {
+                        AXWalkBudget.structural(.failure)
+                        continue
+                    }
                     if error == .invalidUIElement { return nil }
+                    if error == .failure {
+                        // Never suppress a failed input subrole (secure text), dialog
+                        // subrole, action name, geometry, state or structural read.
+                        switch (AXValueText.string(values[0]), attributes[i]) {
+                        case ("AXButton", kAXSubroleAttribute) where named(kAXDescriptionAttribute),
+                             ("AXTextArea", kAXDescriptionAttribute) where named(kAXIdentifierAttribute):
+                            continue
+                        default: break
+                        }
+                    }
                     AXWalkBudget.structural(error, required: attributes[i] == kAXRoleAttribute)
                     continue
                 }
