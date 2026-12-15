@@ -3,17 +3,6 @@ import Foundation
 @testable import HandiworkKit
 import Testing
 
-private final class TestClock: DaemonClock, @unchecked Sendable {
-    private let lock = NSLock()
-    private var time = 0.0
-    func now() -> TimeInterval { lock.withLock { time } }
-    func advance(_ seconds: Double) { lock.withLock { time += seconds } }
-    func sleep(_ seconds: TimeInterval) async {
-        let until = now() + seconds
-        while now() < until && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
-    }
-}
-
 @MainActor
 @Suite struct ApprovalTests {
     @Test func unavailableTapRetriesAfterFiveSecondsAndRestartsAfterRegrant() {

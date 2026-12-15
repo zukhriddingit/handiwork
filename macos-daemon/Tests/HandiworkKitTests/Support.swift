@@ -444,6 +444,17 @@ enum Layouts {
     static let thisMac = [main, builtIn]
 }
 
+final class TestClock: DaemonClock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = 0.0
+    func now() -> TimeInterval { lock.withLock { time } }
+    func advance(_ seconds: Double) { lock.withLock { time += seconds } }
+    func sleep(_ seconds: TimeInterval) async {
+        let until = now() + seconds
+        while now() < until && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+}
+
 /// Builds a DaemonCore wired to fakes, with fast timings.
 @MainActor
 struct Harness {

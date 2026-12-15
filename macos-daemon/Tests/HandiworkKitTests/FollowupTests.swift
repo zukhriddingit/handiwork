@@ -82,17 +82,38 @@ struct PlanLifecycleTests {
     @Test("Handiwork's own Escape step does not end its plan as esc (fix40-check-2)")
     func ownEscapeIsNotATakeover() async {
         let plan = #"{"id":"prev-x","ts":1,"type":"flight_path_preview","payload":{"plan_id":"x","source":"hybrid_vlm","estimated_ms":280,"auto_confirm":false,"steps":[{"step_id":"s1","index":1,"x":null,"y":null,"bbox":null,"action":"hotkey","label":"hotkey","risk_level":"caution","key":"escape"},{"step_id":"s2","index":2,"x":428,"y":318,"bbox":null,"action":"click","label":"Step 2","risk_level":"safe"}]}}"#
-        let h = Harness()
+        let clock = TestClock()
+        let h = Harness(clock: clock)
+        func waitForStep(_ count: Int) async -> Bool {
+            await h.waitUntil {
+                if h.sink.results.count == count { return true }
+                clock.advance(0.005)
+                return false
+            }
+        }
         h.deliver(plan)
+        clock.advance(0.125)  // the physical press must follow the preview
         h.pressSpace()
         h.deliver(stepJSON(id: "e1", plan: "x", step: "s1", action: "hotkey", risk: .caution, extra: #","key":"escape""#))
-        #expect(await h.waitUntil { h.sink.results.count == 1 })
+        #expect(await waitForStep(1))
         h.probe.escape = true  // the system key state still shows our Escape for a moment
-        try? await Task.sleep(for: .milliseconds(150))
+        // Exercise a real watcher poll 150 ms later even if CI pauses the process.
+        // The watcher reads the cursor only after checking the Escape guard.
+        h.probe.onRead = { [weak probe = h.probe] _ in
+            probe?.escape = false
+            return nil
+        }
+        clock.advance(0.15)
+        #expect(await h.waitUntil {
+            if !h.probe.escape || h.core.abortedPlans.contains("x") { return true }
+            clock.advance(0.005)
+            return false
+        })
+        h.probe.onRead = nil
         h.probe.escape = false
         #expect(h.sink.confirms.allSatisfy { $0.reason != .esc })
         h.deliver(stepJSON(id: "e2", plan: "x", step: "s2"))
-        #expect(await h.waitUntil { h.sink.results.count == 2 })
+        #expect(await waitForStep(2))
         #expect(h.sink.results.map(\.ok) == [true, true])
     }
 

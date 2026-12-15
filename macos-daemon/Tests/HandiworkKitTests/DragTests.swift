@@ -290,7 +290,11 @@ struct DragTests {
                 probe.latch.move(dx: 19, dy: 0)
                 Thread.sleep(forTimeInterval: 0.15)
             }
-            if scenario == "slow" { Thread.sleep(forTimeInterval: 0.04) }
+            // Use a monotonic timeout like the actuator. Wall-clock sleeps can be coalesced
+            // well past the deadline on a virtualized runner.
+            if scenario == "slow" {
+                _ = DispatchSemaphore(value: 0).wait(timeout: .now() + .milliseconds(40))
+            }
             if scenario == "timeout" { Thread.sleep(forTimeInterval: 0.15) }
             return after
         }

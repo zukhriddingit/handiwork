@@ -10,6 +10,10 @@ CLT_LIB := /Library/Developer/CommandLineTools/Library/Developer/usr/lib
 ifneq (,$(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)))
 SWIFT_TEST_FLAGS := -Xswiftc -F$(CLT_FW) -Xlinker -F$(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_LIB)
 endif
+# Shared runners can starve the real-time takeover and release probes under concurrent suites.
+ifeq ($(GITHUB_ACTIONS),true)
+SWIFT_TEST_FLAGS += --no-parallel
+endif
 
 VALIDATE := uv run --project agent-core python shared/schemas/validate.py
 DAEMON   := macos-daemon/.build/debug/HandiworkDaemon
