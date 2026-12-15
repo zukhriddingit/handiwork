@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "handiwork",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Let Codex do tasks in native macOS apps with Handiwork: learn a GUI task once, replay it with zero model calls, repair it when the app changes.",
   "author": { "name": "Handiwork contributors" },
   "repository": "https://github.com/zukhriddingit/handiwork",

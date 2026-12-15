@@ -19,7 +19,7 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 - **Esc** cancels a plan;
 - a step it recognizes as sending, paying or deleting waits for you to press **Space**.
 
-> **[v0.1.6 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.6).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
+> **[v0.1.7 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.7).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
 
 ## Install
 

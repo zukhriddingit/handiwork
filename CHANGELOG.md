@@ -2,6 +2,13 @@
 
 All notable changes to Handiwork. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.7] - 2026-12-15
+
+### Fixed
+- Shotcut replay now stops when a drag unexpectedly leaves a clip’s former position empty or a repair changes a clip on another track. These checks also cover recordings without saved clip ends and clips with matching edges on adjacent tracks. A playhead covering one sample no longer hides two clear readings of empty track. Handiwork checks after the drag and cannot undo it.
+- Slow screenshot delivery can no longer count toward the full 0.8 seconds needed to confirm a drag result has settled.
+- **Fast Replay** now shortens pointer movement only when the shorter preview also applies. The first automatic plan gets a 400 ms preview and a 120 ms approach. A follow-up automatic plan in the same app gets 100 ms and 48 ms only after the previous automatic plan fully succeeds. Interruptions, repairs, manual approvals and app switches restore the full timing. Headless runs ignore the setting.
+
 ## [0.1.6] - 2026-12-15
 
 ### Changed
@@ -94,6 +101,7 @@ The repository first went public on 2026-12-11 as "Deftly" and was renamed to Ha
 - Teaching a new task can fail. In eight fresh Shotcut trials across development builds, three produced a verified skill. All nine subsequent replays passed. One needed a model call for repair.
 - If a notification covers a target, Handiwork can stop before clicking. Interrupting a drag may leave a partial edit in the target app.
 
+[0.1.7]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.7
 [0.1.6]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.6
 [0.1.5]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.5
 [0.1.4]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.4
