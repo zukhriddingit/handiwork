@@ -19,7 +19,7 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 - **Esc** cancels a plan;
 - a step it recognizes as sending, paying or deleting waits for you to press **Space**.
 
-> **[v0.1.4 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.4).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
+> **[v0.1.5 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.5).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
 
 ## Install
 
@@ -92,6 +92,8 @@ From then on, the task replays with no model call, even with no model set up. Ty
 ### From the menu bar
 
 **Replay in This App…** lists tasks saved for the app you are using. With the target window in front, open Handiwork’s menu and choose this command. Select a saved task for the current app. Check the numbered plan and press **Space** to approve or **Esc** to cancel. This route uses saved values, keeps model repair off and asks for approval even if Autopilot is on. If you cannot see the command, check `handiwork doctor` or use `handiwork replay` from Terminal.
+
+If Terminal cannot tell which copy of an app owns the window, bring your intended window forward and use **Replay in This App…**. For apps such as Shotcut that run a launcher and a separate editor, the installed command can bring the editor forward when it is the only process with a visible window.
 
 **Quick Prompt** (**⌃⌥Space**) asks Handiwork to do something in the app in front of you.
 
@@ -215,6 +217,7 @@ Of arm C's 78 replays, 59 made **no model call**, and the other 19 were repaired
 make test        # every suite: schemas, Swift daemon, core, benchmark, MCP server
 make dev         # run the core and the daemon from the checkout
 make eval-sim    # the benchmark against a simulated Mac and a scripted model
+(cd agent-core && uv run python tools/bench_library.py)  # offline replay menu lookups
 (cd agent-core && uv run python tools/bench_ipc.py)  # offline message parsing and validation
 ```
 

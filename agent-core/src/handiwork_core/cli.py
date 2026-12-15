@@ -1107,6 +1107,20 @@ def follow_run(run_id, env=None, poll=0.5, timeout=600.0, clock=time.monotonic, 
             aborted = True
 
 
+def prepare_replay_app(target, env=None):
+    """Avoid reopening a launcher over its editor. Return False if focus is uncertain."""
+    executable = app_path(env) / "Contents" / "MacOS" / EXECUTABLE
+    if executable.is_file():
+        result = run([str(executable), "--prepare-replay-app", target], check=True, timeout=5)
+        if result.stdout.strip() == "ready":
+            return True
+        if result.stdout.strip() != "standard":
+            return False
+    # Source-only clients without a local Mac app retain the original behavior.
+    run(["/usr/bin/open", "-b", target], check=True, timeout=10)
+    return True
+
+
 def cmd_run(args, env=None, *, selection=None):
     task = " ".join(args.task).strip()
     if not task and not args.skill:
@@ -1144,9 +1158,18 @@ def cmd_run(args, env=None, *, selection=None):
         params[key.strip()] = value
     if target:
         try:
-            run(["/usr/bin/open", "-b", target], check=True, timeout=10)
+            if args.skill:
+                if not prepare_replay_app(target, env):
+                    say("Could not verify the target window. No task was started.")
+                    return 1
+            else:
+                run(["/usr/bin/open", "-b", target], check=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
-            say(f"Could not open {target!r}. Check that the app is installed. No task was started.")
+            say(f"Could not open {target!r}. No task was started.")
+            if args.skill:
+                say("Bring the intended window forward and choose Replay in This App… in Handiwork’s menu.")
+            else:
+                say("Check that the app is installed.")
             return 1
     else:
         say("Handiwork acts in the app in front. Switch to it now.")

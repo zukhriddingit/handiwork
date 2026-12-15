@@ -791,3 +791,27 @@ def test_skill_summary_excludes_actions_and_filters_only_the_requested_id(client
     assert client.get("/api/skills?summary=true&skill_id=other").json() == rows[:1]
     assert client.get("/api/skills?skill_id=other").json() == [other]
     assert client.get("/api/skills", params={"skill_id": "%"}).json() == []
+
+
+def test_skill_library_filters_the_app_before_returning_rows(client):
+    skill = json.loads((SCHEMAS / "fixtures/skill_example.json").read_text())
+    other = skill | {"bundle_id": "com.example.Other", "name": "Other app only"}
+    newest = skill | {"skill_id": "newest", "name": "New task"}
+    store = client.app.state.service.store
+    for item in (skill, other, newest):
+        client.portal.call(store.save, item, item["skill_id"], {})
+
+    app = {"bundle_id": skill["bundle_id"]}
+    task = {"skill_id": skill["skill_id"]}
+    assert client.get("/api/skills", params=app).json() == [newest, skill]
+    assert client.get("/api/skills", params=task).json() == [other, skill]
+    assert client.get("/api/skills", params=app | task).json() == [skill]
+    mismatch = {"bundle_id": other["bundle_id"], "skill_id": "newest"}
+    assert client.get("/api/skills", params=mismatch).json() == []
+    summaries = client.get("/api/skills", params=app | {"summary": True}).json()
+    assert [r["skill_id"] for r in summaries] == ["newest", skill["skill_id"]]
+    assert all(r["bundle_id"] == skill["bundle_id"] and "steps" not in r for r in summaries)
+    examples = json.loads((SCHEMAS / "fixtures/run_examples.json").read_text())
+    assert client.get("/api/skills", params=examples["skills_query"]).json() == [examples["skill_summary"]]
+    for value in ("", "%", "com.google.chrome", "com.google", "com.google.Chrome+"):
+        assert client.get("/api/skills", params={"bundle_id": value, "summary": True}).json() == []

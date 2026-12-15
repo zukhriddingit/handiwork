@@ -1,8 +1,8 @@
 import AppKit
 import HandiworkKit
 
-/// Command-line modes used for verification without a human. None of them shows a window, posts
-/// input, installs an event tap or triggers a permission prompt.
+/// Command-line helpers. Preparing a replay may bring its editor forward.
+/// These modes do not post input, install an event tap or request permissions.
 @MainActor
 enum CLI {
     typealias Mode = DaemonArguments.Mode

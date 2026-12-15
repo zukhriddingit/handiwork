@@ -48,13 +48,44 @@ struct ReplayLibraryTests {
         for text in ["ws://example.org/ws", "ws://localhost.example/ws", "ws://user@localhost/ws",
                      "http://localhost/ws", "ws://127.0.0.1/elsewhere", "ws://127.0.0.1@remote.invalid/ws"] {
             let url = try #require(URL(string: text))
-            #expect(throws: ReplayLibrary.Failure.self) { try ReplayLibrary.request(url, environment: env) }
+            #expect(throws: ReplayLibrary.Failure.self) {
+                try ReplayLibrary.request(url, bundleID: "com.example.App", environment: env)
+            }
         }
         let endpoint = try #require(URL(string: "ws://127.0.0.1:20480/ws?token=ignore#fragment"))
-        let request = try ReplayLibrary.request(endpoint, skillID: "demo", environment: env)
+        let request = try ReplayLibrary.request(endpoint, bundleID: "com.example.App", environment: env)
         #expect(request.httpMethod == "GET")
-        #expect(request.url?.absoluteString == "http://127.0.0.1:20480/api/skills?summary=true&skill_id=demo")
+        #expect(request.url?.absoluteString == "http://127.0.0.1:20480/api/skills?summary=true&bundle_id=com.example.App")
         #expect(request.value(forHTTPHeaderField: "x-handiwork-token") == env["HANDIWORK_API_TOKEN"])
+    }
+
+    @Test("require an app on both the initial list and selection recheck")
+    func scopedQuery() throws {
+        let endpoint = IPCClient.defaultURL
+        for bundle in [nil, ""] as [String?] {
+            #expect(throws: ReplayLibrary.Failure.self) {
+                try ReplayLibrary.request(endpoint, bundleID: bundle, environment: env)
+            }
+        }
+        let file = Repo.root.appendingPathComponent("shared/schemas/fixtures/run_examples.json")
+        let doc = try Repo.json(file) as! [String: Any]
+        let example = try #require(doc["skills_query"] as? [String: Any])
+        let row = try fixture()
+        let request = try ReplayLibrary.request(endpoint, bundleID: row["bundle_id"] as? String,
+                                                skillID: row["skill_id"] as? String, environment: env)
+        let url = try #require(request.url)
+        let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(items.count == example.count)
+        #expect(Set(items.map(\.name)) == Set(example.keys))
+        for item in items {
+            if item.name == "summary" {
+                #expect(item.value == "true" && example["summary"] as? Bool == true)
+            } else {
+                #expect(item.value == example[item.name] as? String)
+            }
+        }
+        let special = try ReplayLibrary.request(endpoint, bundleID: "sample+app&skill_id=x", environment: env)
+        #expect(special.url?.query == "summary=true&bundle_id=sample%2Bapp%26skill_id%3Dx")
     }
 
     @Test("do not start a partial replay above the limit or send an empty skill")

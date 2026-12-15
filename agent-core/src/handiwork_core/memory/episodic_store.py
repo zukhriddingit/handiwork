@@ -174,7 +174,7 @@ class Store:
                 best = rank, item
         return best[1] if best else None
 
-    def skills(self, *, summary=False, skill_id=None):
+    def skills(self, *, summary=False, skill_id=None, bundle_id=None):
         # Extract only the fields the picker needs inside SQLite. Avoid decoding, sending,
         # and re-parsing every action and selector just to find a saved task.
         fields = """bundle_id, skill_id,
@@ -185,10 +185,18 @@ class Store:
                     json_array_length(document, '$.steps') AS step_count,
                     json_extract(document, '$.stats.runs') AS runs""" if summary else "document"
         query = f"SELECT {fields} FROM skills"
-        params = ()
+        # The existing indexes start with bundle_id. Filter before extracting
+        # JSON so the menu only needs to load this app’s recordings.
+        filters = []
+        params = []
+        if bundle_id is not None:
+            filters.append("bundle_id=?")
+            params.append(bundle_id)
         if skill_id is not None:
-            query += " WHERE skill_id=?"
-            params = (skill_id,)
+            filters.append("skill_id=?")
+            params.append(skill_id)
+        if filters:
+            query += " WHERE " + " AND ".join(filters)
         rows = self.db.execute(query + " ORDER BY rowid DESC", params)
         return [dict(r) if summary else json.loads(r[0]) for r in rows]
 

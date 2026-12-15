@@ -4,6 +4,7 @@
   },
   "skills_query": {
     "summary": true,
+    "bundle_id": "com.google.Chrome",
     "skill_id": "sandbox_exporter_export_csv"
   },
   "skill_summary": {

@@ -67,7 +67,7 @@ public struct ReplayLibrary: Sendable {
         }
     }
 
-    static func request(_ endpoint: URL, skillID: String? = nil, body: Data? = nil,
+    static func request(_ endpoint: URL, bundleID: String? = nil, skillID: String? = nil, body: Data? = nil,
                         environment: [String: String] = ProcessInfo.processInfo.environment) throws -> URLRequest {
         guard var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               let scheme = url.scheme, ["ws", "wss"].contains(scheme),
@@ -79,9 +79,16 @@ public struct ReplayLibrary: Sendable {
         url.scheme = scheme == "ws" ? "http" : "https"
         url.path = body == nil ? "/api/skills" : "/api/runs"
         url.fragment = nil
-        var fields = [URLQueryItem(name: "summary", value: "true")]
-        if let skillID { fields.append(URLQueryItem(name: "skill_id", value: skillID)) }
-        url.queryItems = body == nil ? fields : nil
+        url.queryItems = nil
+        if body == nil {
+            guard let bundleID, !bundleID.isEmpty else { throw Failure.unavailable }
+            var fields = [URLQueryItem(name: "summary", value: "true"),
+                          URLQueryItem(name: "bundle_id", value: bundleID)]
+            if let skillID { fields.append(URLQueryItem(name: "skill_id", value: skillID)) }
+            url.queryItems = fields
+            // URLComponents leaves "+" literal, while the core decodes it as a space.
+            url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let target = url.url else { throw Failure.unavailable }
         request.url = target
         if let body {
@@ -101,11 +108,12 @@ public struct ReplayLibrary: Sendable {
     }
 
     static func entries(_ data: Data, for bundle: String) throws -> [SavedReplay] {
+        // Older cores may ignore the query. Always enforce app scope locally too.
         try JSONDecoder().decode([SavedReplay].self, from: data).filter { $0.bundleID == bundle }
     }
 
     public func list(for bundle: String, skillID: String? = nil) async throws -> [SavedReplay] {
-        let request = try Self.request(endpoint, skillID: skillID)
+        let request = try Self.request(endpoint, bundleID: bundle, skillID: skillID)
         let data = try await send(request, expected: 200)
         return try Self.entries(data, for: bundle)
     }
