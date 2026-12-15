@@ -33,11 +33,14 @@
     },
     "skills_query": {
       "type": "object",
-      "description": "Decoded query for GET /api/skills. The default returns full skill documents. With summary=true the result is an array of skill_summary objects. An optional exact skill_id filter applies across apps.",
+      "description": "Decoded query for GET /api/skills. The default returns full skill documents. With summary=true the result is an array of skill_summary objects. Optional bundle_id and skill_id filters are exact and may be combined. Without bundle_id, skill_id still applies across apps.",
       "properties": {
         "summary": {
           "type": "boolean",
           "default": false
+        },
+        "bundle_id": {
+          "type": "string"
         },
         "skill_id": {
           "type": "string"
