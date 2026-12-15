@@ -314,6 +314,10 @@ public actor InputActuator {
         var windowList: @Sendable (CGPoint, pid_t) -> [DragWindow] = DragWindow.snapshot
         // Read the same monotonic clock on the actuator and the WindowServer worker.
         var windowListNow: @Sendable () -> ContinuousClock.Instant = { .now }
+        // Keep the press deadline and its wait on one timeline in tests. The
+        // normal path still uses the continuous clock and the actuator's tick.
+        var pressNow: @Sendable () -> ContinuousClock.Instant = { .now }
+        var pressTick: (@Sendable (TimeInterval) -> Void)?
         var frontPID: @Sendable () -> pid_t? = { SystemInputProbe.fallbackPID }
         var dropFrame: @Sendable (InputFocus) -> CGRect? = { drop in
             let window = drop.ownWindow ?? drop.window
@@ -692,14 +696,18 @@ public actor InputActuator {
     /// The element under the target judged again just before the press (`PressJudgement`). An
     /// unreadable hit test is read again for a moment, as before the glide.
     private func pressRefusal(_ press: PressJudgement, at target: CGPoint) async -> String? {
-        let clock = ContinuousClock()
-        let arrived = clock.now
+        let nowAtPress = config.pressNow
+        let arrived = nowAtPress()
+        func waitForTick() async {
+            if let advance = config.pressTick { advance(config.tick) }
+            else { await sleepTick() }
+        }
         // Nil after a takeover: the caller's kill-switch check stops the press.
         func read() async -> InputFocus? {
             var now = probe.focus(at: target)
-            let until = clock.now + .milliseconds(200)
-            while now == nil, press.pid != nil || press.judged != nil, clock.now < until, check(expected: target) == nil {
-                await sleepTick()
+            let until = nowAtPress() + .milliseconds(200)
+            while now == nil, press.pid != nil || press.judged != nil, nowAtPress() < until, check(expected: target) == nil {
+                await waitForTick()
                 // A takeover during the tick: no further read (seventh Gemini review).
                 if check(expected: target) != nil { break }
                 now = probe.focus(at: target)
@@ -713,9 +721,9 @@ public actor InputActuator {
             // Wait out the page's accessibility lag at the target, under the kill switch, and read
             // again: what the pointer's arrival set off is in the tree by then.
             let settled = arrived + .milliseconds(Int(config.webSettle * 1000))
-            while clock.now < settled {
+            while nowAtPress() < settled {
                 if check(expected: target) != nil { return nil }
-                await sleepTick()
+                await waitForTick()
             }
             if check(expected: target) != nil { return nil }
             now = await read()
