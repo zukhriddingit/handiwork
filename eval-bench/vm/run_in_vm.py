@@ -221,6 +221,10 @@ def main():
     parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--budget-usd", type=float, default=2)
     parser.add_argument(
+        "--clear-notifications", action="store_true",
+        help="dismiss login banners in the disposable guest once before starting a non-recorded task",
+    )
+    parser.add_argument(
         "--preflight",
         action="store_true",
         help="run the runner's no-click preflight for --tasks (one sandbox task) instead of the benchmark",
@@ -299,7 +303,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="handiwork-vm-share-") as temp:
         stage_repo(Path(temp), tasks=args.tasks, weekly_dir=args.weekly_dir)
-        if args.record:
+        if args.record or args.clear_notifications:
             shutil.copyfile(Path(__file__).with_name(CLEAR_NOTES), Path(temp) / CLEAR_NOTES)
         if results.exists():
             parser.error(f"output directory already exists: {results}")
@@ -400,6 +404,10 @@ def main():
                 cmd.extend(["--drift-types", args.drift_types])
             if args.record:
                 start_recording(guest, guest_results)
+            elif args.clear_notifications:
+                # A login banner can obscure a toolbar target. Do this once before the runner
+                # starts. Never dismiss an obstruction in response to a refused action.
+                guest("osascript", f"{SHARE}/{CLEAR_NOTES}", timeout=60)
             runner_failed = True
             try:
                 # The runner bounds each individual request. It reads the token from stdin into its

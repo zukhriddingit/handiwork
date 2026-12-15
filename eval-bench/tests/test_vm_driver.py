@@ -213,6 +213,17 @@ def _drive(tmp_path, monkeypatch, *extra):
     return repo
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_login_banners_are_opt_in_and_cleared_before_the_runner(tmp_path, monkeypatch, enabled):
+    _drive(tmp_path, monkeypatch, *(["--clear-notifications"] if enabled else []))
+    driver.main()
+    commands = [json.loads(line) for line in (tmp_path / "commands").read_text().splitlines()]
+    clear = ["exec", "trial1", "osascript", f"{driver.SHARE}/{driver.CLEAR_NOTES}"]
+    assert commands.count(clear) == int(enabled)
+    if enabled:
+        assert commands.index(clear) < next(i for i, cmd in enumerate(commands) if "runner.py" in cmd)
+
+
 def test_guest_requires_benchmark_build(tmp_path, monkeypatch):
     _drive(tmp_path, monkeypatch)
     (tmp_path / "missing_marker").touch()

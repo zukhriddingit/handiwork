@@ -49,6 +49,10 @@ For a separate demo session, add `--tasks dense_shotcut_weekly_moved --arms c --
 to the host driver command above. Only an explicit task ID selects this workflow. The default
 suite and category selections omit it. Use a base with Shotcut and its bundled FFmpeg tools.
 
+On a fresh clone, login banners can cover the Export button. Add `--clear-notifications`
+to dismiss guest Notification Center banners once before the benchmark starts. This option
+does not record the screen or retry refused clicks. Recording already handles banners separately.
+
 The [weekly inputs](weekly/) in this checkout contain three synthetic, silent, eight-second
 clips and three starter projects. Each starter has one Playlist item and an empty video track.
 Override the input root with `--weekly-dir DIR` or `HANDIWORK_WEEKLY_DIR` (CLI wins).
