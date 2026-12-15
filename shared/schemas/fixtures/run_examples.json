@@ -1,4 +1,21 @@
 {
+  "run_query": {
+    "wait_ms": 500
+  },
+  "skills_query": {
+    "summary": true,
+    "skill_id": "sandbox_exporter_export_csv"
+  },
+  "skill_summary": {
+    "bundle_id": "com.google.Chrome",
+    "skill_id": "sandbox_exporter_export_csv",
+    "version": 1,
+    "name": "Export table as CSV",
+    "page_origin": null,
+    "parameter_count": 1,
+    "step_count": 4,
+    "runs": 12
+  },
   "run_request": {
     "arm": "arm_c_compiled_self_heal",
     "task_id": "sandbox_exporter_export_csv",

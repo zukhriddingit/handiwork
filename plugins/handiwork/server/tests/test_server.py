@@ -393,6 +393,21 @@ async def test_run_waits_for_space_then_returns_running(server, core):
     assert any("press Space" in (n or "") for n in notes)
 
 
+@pytest.mark.parametrize(("interval", "budget", "expected"), [(0.4, 5, "400"), (1, 5, "500"), (0.4, 0, None)])
+async def test_completion_wait_is_bounded_and_optional(core, interval, budget, expected):
+    client = HandiworkClient(
+        Settings("http://127.0.0.1:18420", TOKEN, "HANDIWORK_API_TOKEN"),
+        transport=httpx.MockTransport(core.handler),
+    )
+    server = build_server(client, poll_interval=interval)
+    core.result["run_id"] = "run-test-1"
+    args = {"run_id": "run-test-1", "wait_seconds": budget}
+    data = (await call(server, "wait_run", args)).structured_content
+    assert data["status"] == "succeeded"
+    polls = [req for req in core.requests if req.url.path == "/api/runs/run-test-1"]
+    assert len(polls) == 1 and polls[0].url.params.get("wait_ms") == expected
+
+
 async def test_wait_run_follows_to_the_end(server, core):
     core.progress = [progress(phase="planning"), progress(phase="executing", steps_done=2)]
     core.result["run_id"] = "run-test-1"

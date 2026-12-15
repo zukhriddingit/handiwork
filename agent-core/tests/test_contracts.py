@@ -12,8 +12,11 @@ from handiwork_core.contracts import (
     EvalRow,
     Health,
     MockScript,
+    RunQuery,
     RunRequest,
     RunResult,
+    SkillsQuery,
+    SkillSummary,
     ipc_validator,
     validator,
 )
@@ -24,6 +27,9 @@ FX = SCHEMAS / "fixtures"
 @pytest.mark.parametrize(
     "name,model",
     [
+        ("run_query", RunQuery),
+        ("skills_query", SkillsQuery),
+        ("skill_summary", SkillSummary),
         ("run_request", RunRequest),
         ("run_result", RunResult),
         ("effect_changed_result", RunResult),

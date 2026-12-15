@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from handiwork_core import __version__, paths
 
@@ -444,13 +444,13 @@ def configure_model(env=None):
     choice = ask_choice(
         "Which model should it use?",
         [
-            f"Anthropic Claude ({ANTHROPIC_MODEL}), with your Anthropic API key (recommended)",
+            f"Anthropic Claude ({ANTHROPIC_MODEL}), with your Anthropic API key",
             "OpenAI, with your OpenAI API key and a vision model name",
             "A model server on this Mac (mlx-vlm, Ollama, LM Studio: OpenAI-compatible URL)",
             "None (teach by showing and replay locally)",
             "Keep the current setting",
         ],
-        default=5 if any(current.get(k) for k in MODEL_KEYS) else 1,
+        default=5 if any(current.get(k) for k in MODEL_KEYS) else 4,
     )
     changes = {}
     if choice == 1:
@@ -647,9 +647,8 @@ def cmd_setup(args, env=None):
     heading("Done")
     say("Try teaching on a disposable file. Press Option-Shift-R in your app and wait for REC.")
     say("Do the task once, then press Option-Shift-R again to save it.")
-    say("Run `handiwork skills` and copy the ID from the first column.")
-    say("Restore the starting screen and run `handiwork run --skill ID --no-repair` with your ID.")
-    say("Review the plan. If prompted, press Space to approve or Esc to cancel.")
+    say("Restore the starting screen. In Terminal run `handiwork replay` and choose your task by number.")
+    say("Review the plan. Press Space to approve or Esc to cancel.")
     say("`handiwork status` shows how it is doing; `handiwork doctor` checks everything.")
     if not shutil.which("handiwork"):
         say("\nTo use `handiwork` here, open a new terminal window, or run:")
@@ -898,7 +897,7 @@ def describe_step(step):
 def cmd_skills(args, env=None):
     try:
         if args.action == "show":
-            found = find_skill(args.skill_id, env)
+            found = find_skill(args.skill_id, env, details=True)
             if not found:
                 say(f"No learned task {args.skill_id!r}. See `handiwork skills`.")
                 return 1
@@ -916,19 +915,18 @@ def cmd_skills(args, env=None):
             request("DELETE", f"/api/skills/{args.skill_id}", env)
             say(f"Deleted {args.skill_id}.")
             return 0
-        skills = request("GET", "/api/skills", env)
+        skills = saved_skills(env)
     except CoreError as error:
         say(f"Could not reach the skills: {error}")
         return 1
-    skills = skills.get("skills", skills) if isinstance(skills, dict) else skills
     if not skills:
         say("No learned tasks yet.")
         return 0
     for skill in skills:
-        stats = skill.get("stats") or {}
+        runs = skill.get("runs", (skill.get("stats") or {}).get("runs", 0))
         say(
             f"{skill.get('skill_id')}  {skill.get('name') or '(unnamed)'}  [{skill.get('bundle_id')}]  "
-            f"{len(skill.get('steps') or [])} steps, {stats.get('runs', 0)} runs"
+            f"{step_count(skill)} steps, {runs} runs"
         )
     return 0
 
@@ -970,16 +968,77 @@ def resolve_app(app):
     return None
 
 
-def find_skill(skill_id, env=None):
-    skills = request("GET", "/api/skills", env)
-    skills = skills.get("skills", skills) if isinstance(skills, dict) else skills
-    return [s for s in skills or [] if s.get("skill_id") == skill_id]
+def step_count(skill):
+    # Older cores ignore the summary option and return the full skill.
+    return skill.get("step_count", len(skill.get("steps") or []))
+
+
+def saved_skills(env=None, *, skill_id=None, details=False):
+    params = {} if details else {"summary": "true"}
+    if skill_id is not None:
+        params["skill_id"] = skill_id
+    result = request("GET", "/api/skills?" + urlencode(params), env)
+    return (result.get("skills") if isinstance(result, dict) else result) or []
+
+
+def cmd_replay(args, env=None):
+    """Choose explicitly, with no default, and always show the Mac approval bar."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        say("Open Terminal to choose a task, or use `handiwork run --skill ID --ask --no-repair`.")
+        return 2
+    skills = saved_skills(env)
+    if not skills:
+        say("No saved tasks yet. Press Option-Shift-R in an app, do the task, then press it again.")
+        return 0
+
+    def label(text):
+        # Names can come from a prompt. Never interpret control characters as terminal output.
+        return "".join(c if c.isprintable() else " " for c in str(text))
+
+    say("Choose a saved task to preview. Replay stays local and waits for Space.")
+    choices = {str(i): skill for i, skill in enumerate(skills, 1)}
+    for number, skill in choices.items():
+        name = label(skill.get("name") or skill["skill_id"])
+        app = label(skill.get("bundle_id") or "unknown app")
+        site = f" on {label(skill['page_origin'])}" if skill.get("page_origin") else ""
+        count = step_count(skill)
+        say(f"{number:>3}. {name}  [{app}]{site}  {count} step{'s' if count != 1 else ''}")
+    choice = prompt("Task number (Return cancels) > ").strip()
+    if not choice:
+        say("Cancelled.")
+        return 0
+    selected = choices.get(choice)
+    if selected is None:
+        say("No task selected. Enter a number from the list.")
+        return 2
+    sid, bundle = selected.get("skill_id"), selected.get("bundle_id")
+    if not sid or not bundle:
+        say("This task has no saved ID or app. Record it again.")
+        return 1
+    count = step_count(selected)
+    if count > 50:
+        say("This recording exceeds the 50-step limit. Record it in smaller parts.")
+        return 1
+    if selected.get("parameter_count") or selected.get("parameters"):
+        say("Uses saved values. To change them, run `handiwork run --skill ID --param NAME=VALUE`.")
+    say("Review the plan in the app. Press Space to approve or Esc to cancel.")
+    # Reuse the explicit skill lookup, target app validation and run limits of the regular CLI.
+    command = ["run", f"--skill={sid}", "--ask", "--no-repair"]
+    options = parser().parse_args(command)
+    options.max_steps = max(options.max_steps, count)
+    return cmd_run(options, env, selection=selected)
+
+
+def find_skill(skill_id, env=None, *, details=False):
+    matches = saved_skills(env, skill_id=skill_id, details=details)
+    return [s for s in matches if s.get("skill_id") == skill_id]
 
 
 def run_summary(result):
     t = result.get("telemetry") or {}
     calls = t.get("vlm_calls") or 0
-    parts = [f"{len(result.get('steps') or [])} steps"]
+    count = len(result.get("steps") or [])
+    parts = [f"{count} step{'s' if count != 1 else ''}"]
     parts.append("no model calls" if not calls else f"{calls} model call{'s' if calls != 1 else ''}")
     if t.get("cost_usd"):
         parts.append(f"${t['cost_usd']:.4f}")
@@ -996,7 +1055,10 @@ def follow_run(run_id, env=None, poll=0.5, timeout=600.0, clock=time.monotonic, 
     aborted = False
     while True:
         try:
-            state = request("GET", f"/api/runs/{run_id}", env)
+            start = clock()
+            interval = poll if aborted else min(poll, max(0.0, deadline - start))
+            wait = min(interval, 0.5)
+            state = request("GET", f"/api/runs/{run_id}?wait_ms={int(wait * 1000)}", env)
             if state.get("status") != "running":
                 return state
             if state.get("needs_space") and not told_space:
@@ -1011,11 +1073,14 @@ def follow_run(run_id, env=None, poll=0.5, timeout=600.0, clock=time.monotonic, 
                     say("Planning the next steps…")
                 elif phase == "healing":
                     say("Repairing a step that changed…")
-            if clock() > deadline and not aborted:
+            if not aborted and clock() >= deadline:
                 say("Taking too long; stopping it.")
                 request("POST", f"/api/runs/{run_id}/abort", env)
                 aborted = True
-            sleep(poll)
+            # An older core may ignore wait_ms. Preserve the previous polling rate.
+            remaining = interval - (clock() - start)
+            if remaining > 0:
+                sleep(remaining)
         except KeyboardInterrupt:
             if aborted:
                 raise
@@ -1027,12 +1092,13 @@ def follow_run(run_id, env=None, poll=0.5, timeout=600.0, clock=time.monotonic, 
             aborted = True
 
 
-def cmd_run(args, env=None):
+def cmd_run(args, env=None, *, selection=None):
     task = " ".join(args.task).strip()
     if not task and not args.skill:
         say('Say what to do, e.g. handiwork run "Turn on Dark Mode" --app "System Settings".')
         return 2
-    target = None
+    # A chosen skill already has a bundle ID, even if its name ends in .app.
+    target = selection["bundle_id"] if selection else None
     if args.app:
         target = resolve_app(args.app)
         if not target:
@@ -1042,6 +1108,11 @@ def cmd_run(args, env=None):
         stored = [s for s in find_skill(args.skill, env) if not target or s.get("bundle_id") == target]
         if not stored:
             say(f"No learned task {args.skill!r}. See `handiwork skills`.")
+            return 1
+        if selection and any(
+            stored[0].get(key) != selection.get(key) for key in ("version", "name", "page_origin")
+        ):
+            say("This task changed. Run `handiwork replay` again to choose the updated task.")
             return 1
         apps = sorted({s["bundle_id"] for s in stored if s.get("bundle_id")})
         if not target and len(apps) > 1:
@@ -1057,7 +1128,11 @@ def cmd_run(args, env=None):
             return 2
         params[key.strip()] = value
     if target:
-        run(["/usr/bin/open", "-b", target])
+        try:
+            run(["/usr/bin/open", "-b", target], check=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            say(f"Could not open {target!r}. Check that the app is installed. No task was started.")
+            return 1
     else:
         say("Handiwork acts in the app in front. Switch to it now.")
         for n in range(args.delay, 0, -1):
@@ -1208,6 +1283,9 @@ def parser():
     p.add_argument("action", nargs="?", choices=("list", "show", "rm"), default="list")
     p.add_argument("skill_id", nargs="?")
     p.set_defaults(func=cmd_skills)
+    sub.add_parser("replay", help="choose a saved task by number and preview it locally").set_defaults(
+        func=cmd_replay
+    )
     p = sub.add_parser(
         "run",
         help="do a task in a Mac app",

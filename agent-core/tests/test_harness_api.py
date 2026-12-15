@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock
@@ -714,3 +715,79 @@ def test_recording_consent_refusal_clears_state(client, reason, monkeypatch):
         assert session.recording is session.requested_recording is session.recording_probe is None
         assert session.recording_site is None and not session.recording_stopping and not session.pending
         health(client)
+
+
+def test_bounded_completion_wait_returns_progress_and_preserves_job(client, observation):
+    daemon = Daemon(observation)
+    with client.websocket_connect("/ws") as ws:
+        rid = start(client)
+        message = until(daemon, ws, "observe_request")
+        endpoint = f"/api/runs/{rid}"
+        for value in ("-1", "501", "invalid"):
+            assert client.get(endpoint, params={"wait_ms": value}).status_code == 422
+        body(client.get(endpoint + "?wait_ms=5"), 202, RunProgress)
+        health(client, run_id=rid)
+        daemon.respond(ws, message)
+        daemon.pump(ws)
+        assert finished(client, rid)["ok"]
+        assert body(client.get(endpoint + "?wait_ms=500"), 200, RunResult)["ok"]
+
+
+def test_progress_wait_returns_the_result_on_abort(client, observation, monkeypatch):
+    daemon = Daemon(observation)
+    with client.websocket_connect("/ws") as ws, ThreadPoolExecutor(1) as pool:
+        rid = start(client)
+        until(daemon, ws, "observe_request")
+        task = client.app.state.service.run_task
+        waiting = threading.Event()
+        real_wait = asyncio.wait
+
+        async def observed_wait(tasks, **kwargs):
+            if task in tasks:
+                waiting.set()
+            return await real_wait(tasks, **kwargs)
+
+        monkeypatch.setattr(asyncio, "wait", observed_wait)
+        future = pool.submit(client.get, f"/api/runs/{rid}?wait_ms=500")
+        assert waiting.wait(timeout=3)
+        body(client.post(f"/api/runs/{rid}/abort"), 202, AbortResponse)
+        result = body(future.result(timeout=3), 200, RunResult)
+        assert result["error"] == "CALLER_ABORT" and not result["ok"]
+        health(client)
+
+
+def test_completion_wait_does_not_hold_an_approval_prompt(client, observation, monkeypatch):
+    daemon = Daemon(observation)
+    daemon.destructive = True
+    with client.websocket_connect("/ws") as ws:
+        rid = start(client)
+        until(daemon, ws, "flight_path_preview")
+        task = client.app.state.service.run_task
+        real_wait = asyncio.wait
+
+        async def check_wait(tasks, **kwargs):
+            assert task not in tasks
+            return await real_wait(tasks, **kwargs)
+
+        monkeypatch.setattr(asyncio, "wait", check_wait)
+        response = client.get(f"/api/runs/{rid}?wait_ms=500")
+        assert body(response, 202, RunProgress)["needs_space"]
+        body(client.post(f"/api/runs/{rid}/abort"), 202, AbortResponse)
+        assert finished(client, rid)["error"] == "CALLER_ABORT"
+
+
+def test_skill_summary_excludes_actions_and_filters_only_the_requested_id(client):
+    skill = json.loads((SCHEMAS / "fixtures/skill_example.json").read_text())
+    other = skill | {"skill_id": "other", "name": "A second task"}
+    store = client.app.state.service.store
+    for item in (skill, other):
+        client.portal.call(store.save, item, item["skill_id"], {"defaults": {"filename": "private"}})
+    assert client.get("/api/skills").json() == [other, skill]
+    rows = client.get("/api/skills?summary=true").json()
+    assert [row["skill_id"] for row in rows] == ["other", skill["skill_id"]]
+    examples = json.loads((SCHEMAS / "fixtures/run_examples.json").read_text())
+    assert rows[1] == examples["skill_summary"]
+    assert client.get("/api/skills", params=examples["skills_query"]).json() == rows[1:]
+    assert client.get("/api/skills?summary=true&skill_id=other").json() == rows[:1]
+    assert client.get("/api/skills?skill_id=other").json() == [other]
+    assert client.get("/api/skills", params={"skill_id": "%"}).json() == []

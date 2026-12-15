@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
+from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
@@ -629,8 +629,16 @@ def create_app():
         return run.snapshot()
 
     @app.get("/api/runs/{run_id:path}", response_model=RunResult, responses={202: {"model": RunProgress}})
-    async def run_by_id(run_id: str):
+    async def run_by_id(run_id: str, wait_ms: int = Query(default=0, ge=0, le=500)):
         service = app.state.service
+        # A detached job can finish between CLI progress polls. Wait for that job
+        # without cancelling it on a timeout or a disconnected HTTP request.
+        task = service.run_task
+        if (
+            wait_ms and task is not None and service.active_id == run_id
+            and not service.active_run.snapshot()["needs_space"]
+        ):
+            await asyncio.wait({task}, timeout=wait_ms / 1000)
         if service.active_id == run_id:
             body = RunProgress.model_validate(service.active_run.snapshot())
             return JSONResponse(body.root, status_code=202)
@@ -731,8 +739,8 @@ def create_app():
         return await clear_state(benchmark_only=True, skills=True, memory=True, runs=True)
 
     @app.get("/api/skills")
-    async def skills():
-        return app.state.service.store.skills()
+    async def skills(summary: bool = False, skill_id: str | None = None):
+        return app.state.service.store.skills(summary=summary, skill_id=skill_id)
 
     @app.get("/api/memory")
     async def memory():

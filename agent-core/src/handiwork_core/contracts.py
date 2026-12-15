@@ -99,6 +99,18 @@ class RunResult(Contract):
     reference = "run.schema.json#/$defs/run_result"
 
 
+class RunQuery(Contract):
+    reference = "run.schema.json#/$defs/run_query"
+
+
+class SkillsQuery(Contract):
+    reference = "run.schema.json#/$defs/skills_query"
+
+
+class SkillSummary(Contract):
+    reference = "run.schema.json#/$defs/skill_summary"
+
+
 class RunProgress(Contract):
     reference = "run.schema.json#/$defs/run_progress"
 
