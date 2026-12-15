@@ -133,6 +133,45 @@ import Testing
         }
     }
 
+    @Test func optionalMetadataFailuresKeepIndependentlyIdentifiedControls() {
+        func read(_ role: String, _ field: String, _ error: AXError, _ name: String,
+                  _ value: String, incomplete: Bool) {
+            AXWalkBudget.$current.withValue(AXWalkBudget(until: .now + .seconds(1))) {
+                var status = error
+                let failed = AXValueCreate(.axError, &status)!
+                let values = LiveAXElement.decode([kAXRoleAttribute, field, name], raw: [
+                    role as CFString, failed, value as CFString,
+                ])
+                #expect(values?.count == 3)
+                #expect(values?[1] == nil)
+                #expect(AXValueText.string(values?[2]) == value)
+                #expect(AXWalkBudget.incomplete == incomplete)
+            }
+        }
+        read("AXButton", kAXSubroleAttribute, .failure, kAXDescriptionAttribute, "Mode", incomplete: false)
+        read("AXTextArea", kAXDescriptionAttribute, .failure, kAXIdentifierAttribute, "First Text View", incomplete: false)
+        read("AXButton", kAXSubroleAttribute, .failure, kAXDescriptionAttribute, " ", incomplete: true)
+        read("AXTextArea", kAXDescriptionAttribute, .failure, kAXIdentifierAttribute, "", incomplete: true)
+        read("AXButton", kAXSubroleAttribute, .cannotComplete, kAXDescriptionAttribute, "Mode", incomplete: true)
+        read("AXButton", kAXEnabledAttribute, .failure, kAXDescriptionAttribute, "Mode", incomplete: true)
+        read("AXButton", kAXDescriptionAttribute, .failure, kAXIdentifierAttribute, "id", incomplete: true)
+        for role in ["AXWindow", "AXSheet", "AXTextArea", "AXTextField", "AXSecureTextField"] {
+            read(role, kAXSubroleAttribute, .failure, kAXDescriptionAttribute, "Control", incomplete: true)
+        }
+    }
+
+    @Test func malformedAttributeBatchesStillFailClosed() {
+        AXWalkBudget.$current.withValue(AXWalkBudget(until: .now + .seconds(1))) {
+            _ = LiveAXElement.decode(LiveAXElement.attributes, raw: ["AXButton" as CFString])
+            #expect(AXWalkBudget.incomplete)
+        }
+        AXWalkBudget.$current.withValue(AXWalkBudget(until: .now + .seconds(1))) {
+            var error = AXError.failure
+            _ = LiveAXElement.decode([kAXRoleAttribute], raw: [AXValueCreate(.axError, &error)!])
+            #expect(AXWalkBudget.incomplete)
+        }
+    }
+
     @Test func combinedWindowAndMenusFit() {
         let root = Element("AXWindow", children: (1..<599).map { _ in Element("AXButton") } + [Element("AXTextField")])
         let menu = Element("AXMenuBar", children: [Element("AXMenuBarItem")])
