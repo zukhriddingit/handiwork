@@ -1,0 +1,2 @@
+# Uncompressed gray8 video planes must never undergo line-ending conversion.
+*.gray binary

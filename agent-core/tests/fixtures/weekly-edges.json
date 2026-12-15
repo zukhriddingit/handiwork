@@ -1,0 +1,237 @@
+{
+  "fields": [
+    {
+      "idx": 62,
+      "role": "AXIncrementor",
+      "value": "180",
+      "description": "Current position",
+      "parent": 0,
+      "frame": {
+        "h": 27,
+        "w": 117,
+        "x": 407,
+        "y": 380
+      }
+    },
+    {
+      "idx": 63,
+      "role": "AXTextField",
+      "value": "00:00:06.000",
+      "parent": 62,
+      "frame": {
+        "h": 21,
+        "w": 97,
+        "x": 410,
+        "y": 383
+      }
+    },
+    {
+      "idx": 65,
+      "role": "AXStaticText",
+      "value": "00:00:08.000",
+      "description": "Total Duration",
+      "parent": 0,
+      "frame": {
+        "h": 27,
+        "w": 88,
+        "x": 542,
+        "y": 380
+      }
+    },
+    {
+      "idx": 111,
+      "role": "AXStaticText",
+      "value": "00:00:00",
+      "parent": 0,
+      "frame": {
+        "h": 16,
+        "w": 56,
+        "x": 168,
+        "y": 508
+      }
+    },
+    {
+      "idx": 112,
+      "role": "AXStaticText",
+      "value": "00:00:04",
+      "parent": 0,
+      "frame": {
+        "h": 16,
+        "w": 56,
+        "x": 294,
+        "y": 508
+      }
+    }
+  ],
+  "looks": {
+    "4": {
+      "duration": "00:00:08.000",
+      "tooltip": null
+    },
+    "5": {
+      "duration": "00:00:06.433",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.433",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 371,
+          "y": 558
+        }
+      }
+    },
+    "6": {
+      "duration": "00:00:06.433",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.433",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 371,
+          "y": 558
+        }
+      }
+    },
+    "7": {
+      "duration": "00:00:06.433",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.433",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 371,
+          "y": 558
+        }
+      }
+    },
+    "10": {
+      "duration": "00:00:06.433",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.433",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 364,
+          "y": 558
+        }
+      }
+    },
+    "11": {
+      "duration": "00:00:06.000",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.000",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 359,
+          "y": 558
+        }
+      }
+    },
+    "13": {
+      "duration": "00:00:06.000",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.000",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 326,
+          "y": 516
+        }
+      }
+    },
+    "14": {
+      "duration": "00:00:06.000",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.000",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 326,
+          "y": 516
+        }
+      }
+    },
+    "16": {
+      "duration": "00:00:06.000",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "00:00:05.800",
+        "parent": 0,
+        "frame": {
+          "h": 16,
+          "w": 84,
+          "x": 365,
+          "y": 502
+        }
+      }
+    },
+    "17": {
+      "duration": "00:00:06.000",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "00:00:05.833",
+        "parent": 0,
+        "frame": {
+          "h": 16,
+          "w": 84,
+          "x": 366,
+          "y": 510
+        }
+      }
+    },
+    "39": {
+      "duration": "00:00:06.000",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "00:00:05.900",
+        "parent": 0,
+        "frame": {
+          "h": 16,
+          "w": 84,
+          "x": 369,
+          "y": 502
+        }
+      }
+    },
+    "40": {
+      "duration": "00:00:06.000",
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.000",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 362,
+          "y": 514
+        }
+      }
+    }
+  }
+}

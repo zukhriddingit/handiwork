@@ -254,6 +254,15 @@ def test_a_color_change_of_equal_brightness_is_a_change():
     red, green = (200, 0, 0), (0, 102, 0)  # nearly the same gray (60 and 60)
     assert pixels_changed(solid(red), solid(green))
     assert not pixels_changed(solid(red), solid(red))
+    assert pixels_changed({}, {})
+    corrupt = {"window_b64": "not an image"}
+    assert pixels_changed(corrupt, corrupt)
+    black = solid((0, 0, 0))
+    assert not pixels_changed(black, solid((24, 24, 24)))
+    for color in ((25, 0, 0), (0, 25, 0), (0, 0, 25)):
+        changed = Image.new("RGB", (8, 8))
+        changed.putpixel((7, 7), color)
+        assert pixels_changed(black, {"window_b64": b64(changed)})
 
 
 def test_a_late_success_corrects_the_last_step_record(monkeypatch):
@@ -847,6 +856,8 @@ def test_a_screen_with_only_a_menu_bar_still_has_a_place():
            "ax_tree_json": {"nodes": [node(0, "AXMenuBar", (0, 0, 1024, 30))]},
            "window_frame": {"x": 100, "y": 40, "w": 800, "h": 600}}
     far = {"x": 1000, "y": 40, "w": 800, "h": 600}
+    assert screen_state(bar) is None
+    bar["ax_tree_json"]["nodes"].append({"role": "AXWindow"})
     assert screen_state(bar) != screen_state(bar | {"window_frame": far})
     # 1 point either way, across what a grid would split (100 and 101; Codex, eleventh review).
     assert screen_state(bar) == screen_state(bar | {"window_frame": {"x": 101, "y": 41, "w": 799, "h": 599}})
@@ -884,6 +895,7 @@ def test_a_refused_delete_key_asks_for_space_once(client, observation, confirmat
         def snapshot(self):
             snap = super().snapshot()
             snap["ax_tree_json"]["nodes"][1].update(role="AXTextArea", focused=True)
+            snap["observation_id"] = f"look-{len(self.messages)}"
             return snap
 
         def respond(self, ws, env):
@@ -911,6 +923,10 @@ def test_a_refused_delete_key_asks_for_space_once(client, observation, confirmat
         ["caution", "caution"],
         ["destructive"],
     ]
+    if confirmation == "space":
+        attempts = [m["payload"]["observation_id"] for m in d.messages
+                    if m["type"] == "execute_step" and m["payload"].get("key") == "backspace"]
+        assert attempts[0] != attempts[1] == plans[1]["payload"]["observation_id"]
     # The second preview names what the key would delete, read again (Codex, eleventh review).
     assert plans[1]["payload"]["steps"][0]["label"] == "backspace on Export"
     pressed = [m["payload"]["confirmed"] for m in d.messages

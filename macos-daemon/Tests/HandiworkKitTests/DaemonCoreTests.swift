@@ -90,6 +90,36 @@ struct DaemonCoreTests {
         #expect(!h.core.spaceApprovedPlans.contains("p2"))
     }
 
+    @Test("Fast Replay shortens only follow-up Autopilot previews in a saved skill")
+    func fastReplay() async throws {
+        let h = Harness {
+            $0.fastReplay = true
+            $0.autoConfirmDelay = 0.4
+        }
+        h.deliver(previewJSON(autoConfirm: true))
+        #expect(h.core.preview?.policy == .autoConfirm(delay: 0.4))
+        h.core.resolvePreview(approved: true, reason: .autopilot)
+        h.deliver(stepJSON(confirmed: false))
+        #expect(await h.waitUntil { h.sink.results.first?.ok == true })
+        let press = try #require(h.actuator.presses.first ?? nil)
+        #expect(press.fastGlide)
+        h.deliver(previewJSON(plan: "next", autoConfirm: true))
+        #expect(h.core.preview?.policy == .autoConfirm(delay: 0.1))
+        #expect(h.hotkeys.registered == [.escape])
+        h.core.hotkeyPressed(.escape)
+        #expect(h.sink.confirms.last?.approved == false)
+
+        h.deliver(previewJSON(plan: "another", autoConfirm: true))
+        #expect(h.core.preview?.policy == .autoConfirm(delay: 0.4))
+        h.core.resolvePreview(approved: true, reason: .autopilot)
+        h.deliver(stepJSON(id: "again", plan: "another", confirmed: false))
+        #expect(await h.waitUntil { h.sink.results.count == 2 })
+        h.deliver(previewJSON(plan: "held", autoConfirm: true, risks: [.destructive]))
+        #expect(h.core.preview?.policy == .awaitUser(.destructive))
+        #expect(h.hotkeys.registered == [.escape, .space])
+        h.core.connectionDidClose()
+    }
+
     @Test("Space and Esc are registered only while a preview is on screen")
     func hotkeyLifecycle() async {
         let h = Harness()

@@ -56,7 +56,7 @@ def test_plan_counts():
     cells = runner.plan_cells(tasks, list(runner.ARMS), trials=2, drift_types=None, ablate=False)
     rows = [c for c in cells if c.log_row]
     # per task and trial: arms A and B 2 + 5 runs each, arm C 2 + 5 runs; arm C also needs 4 setup compiles
-    assert len(rows) == 5 * 2 * 21 and len(cells) - len(rows) == 5 * 2 * 4
+    assert len(rows) == len(tasks) * 2 * 21 and len(cells) - len(rows) == len(tasks) * 2 * 4
     c_runs = [c for c in rows if c.arm == runner.ARM_C]
     assert {c.run_index for c in c_runs} == {1, 2, 3}
     assert all(c.selector_signals == ALL_SIGNALS and c.allow_heal and c.persist_heal for c in c_runs)
@@ -76,7 +76,7 @@ def test_plan_counts():
 def test_full_plan_size():
     tasks = [t for t in load_tasks() if t.category == "drift"]
     cells = runner.plan_cells(tasks, list(runner.ARMS), trials=2, drift_types=None, ablate=True)
-    assert len(cells) == 650  # was 950 when every ablation cell needed its own compile
+    assert len(cells) == len(tasks) * 2 * 65
 
 
 async def test_sim_dry_run_end_to_end(tmp_path):

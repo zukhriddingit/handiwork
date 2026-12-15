@@ -34,10 +34,42 @@
   "$defs": {
     "step": {
       "type": "object",
+      "dependentRequired": { "drop_offset": ["to_ax_selector"] },
+      "else": {
+        "if": { "properties": { "action": { "const": "hover" } } },
+        "then": {
+          "anyOf": [{"required": ["relative_window_xy"], "properties": {"relative_window_xy": {"type": "array"}}}, {"required": ["ax_selector"], "properties": {"ax_selector": {"type": "object"}}}],
+          "properties": {
+            "duration_ms": {"default": 300, "maximum": 2000},
+            "text": {"type": "null"},
+            "key": {"type": "null"},
+            "dx": {"type": "null"},
+            "dy": {"type": "null"},
+            "hold_ms": {"type": "null"},
+            "to_offset": {"type": "null"},
+            "to_ax_selector": {"type": "null"},
+            "drop_offset": {"type": "null"},
+            "grip_offset": {"type": "null"},
+            "to_visual_anchor_phash": {"type": "null"},
+            "to_relative_window_xy": {"type": "null"},
+            "modifiers": {"maxItems": 0}
+          }
+        }
+      },
+      "if": { "properties": { "action": { "const": "drag" } } },
+      "then": {
+        "$ref": "ipc.schema.json#/$defs/drag_budget",
+        "anyOf": [
+          {"required": ["relative_window_xy"], "properties": {"relative_window_xy": {"type": "array"}}},
+          {"required": ["ax_selector"], "properties": {"ax_selector": {"type": "object"}}}
+        ],
+        "properties": { "duration_ms": { "default": 450 } },
+        "oneOf": [{ "required": ["to_ax_selector"] }, { "required": ["to_offset"] }]
+      },
       "required": ["step_id", "action", "risk_level"],
       "properties": {
         "step_id": { "type": "string" },
-        "action": { "enum": ["click", "double_click", "right_click", "type", "hotkey", "scroll"] },
+        "action": { "enum": ["click", "double_click", "right_click", "drag", "hover", "type", "hotkey", "scroll"] },
         "label": { "type": "string", "description": "Short human-readable description shown in the flight path." },
         "ax_selector": {
           "anyOf": [{ "$ref": "ipc.schema.json#/$defs/ax_selector" }, { "type": "null" }],
@@ -56,6 +88,18 @@
         "modifiers": { "type": "array", "items": { "enum": ["cmd", "shift", "alt", "ctrl", "fn"] } },
         "dx": { "type": ["number", "null"] },
         "dy": { "type": ["number", "null"] },
+        "to_ax_selector": { "$ref": "ipc.schema.json#/$defs/ax_selector" },
+        "to_visual_anchor_phash": { "type": ["string", "null"] },
+        "to_relative_window_xy": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "drop_offset": { "$ref": "#/$defs/step/properties/to_offset", "description": "Release relative to the live destination AX element center in points, only for AX resolution." },
+        "grip_offset": { "$ref": "#/$defs/step/properties/to_offset", "description": "Grip relative to the live AX element center in points. Omitted for centered grips." },
+        "to_offset": {
+          "type": "object", "required": ["dx", "dy"],
+          "properties": { "dx": { "type": "number" }, "dy": { "type": "number" } },
+          "additionalProperties": false
+        },
+        "duration_ms": { "type": "integer", "minimum": 100, "maximum": 3000 },
+        "hold_ms": { "type": "integer", "minimum": 0, "maximum": 1000, "default": 80 },
         "postcondition_ax_contains": { "type": ["string", "null"], "description": "Text that must appear in some node's title, description or value after the step." },
         "wait_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Extra settle time after the step, if the app needs it." },
         "depends_on": { "type": "array", "items": { "type": "string" }, "description": "step_ids that must finish first. Empty or absent means the previous step in the list." },

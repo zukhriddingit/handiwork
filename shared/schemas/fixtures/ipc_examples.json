@@ -7,6 +7,7 @@
       "type": "hello",
       "payload": {
         "daemon_version": "0.1.0",
+        "requires_observation_id": true,
         "ax_trusted": true,
         "screen_capture_ok": true,
         "screens": [
@@ -318,6 +319,8 @@
         "image_media_type": "image/jpeg",
         "screen_scale": 2,
         "window_number": 4127,
+        "captured_pid": 4242,
+        "observation_id": "capture-1",
         "cursor": {
           "x": -900.0,
           "y": 400.0
@@ -461,6 +464,8 @@
       "ts": 1795000006000,
       "type": "flight_path_preview",
       "payload": {
+        "observation_id": "capture-1",
+        "discarded_request_ids": ["8f046555-11b9-4895-b270-9eff40ef7772"],
         "plan_id": "plan-7f3a",
         "source": "compiled_skill",
         "estimated_ms": 280,
@@ -518,9 +523,11 @@
       "ts": 1795000007000,
       "type": "execute_step",
       "payload": {
+        "observation_id": "capture-1",
         "plan_id": "plan-7f3a",
         "preview_id": "0b6f1c1e-0009-4000-8000-000000000009",
         "step_id": "s1",
+        "include_post_ax_hash": false,
         "action": "click",
         "x": 428,
         "y": 318,
@@ -794,6 +801,162 @@
           "y": 400.0
         },
         "page_origin": "chrome://settings"
+      }
+    }
+  },
+  {
+    "direction": "swift_to_python",
+    "envelope": {
+      "id": "0b6f1c1e-0001-4000-8000-000000000090",
+      "ts": 1795000000000,
+      "type": "recorded_action",
+      "payload": {
+        "action_type": "drag",
+        "seq": 1,
+        "bundle_id": "org.example",
+        "ax_selector": {
+          "role": "AXButton",
+          "title": "Clip",
+          "ancestor_roles": [],
+          "ancestor_titles": []
+        },
+        "ax_node": {
+          "role": "AXButton",
+          "title": "Clip"
+        },
+        "anchor_crop_b64": "YQ==",
+        "to_ax_selector": {
+          "role": "AXButton",
+          "title": "Track",
+          "ancestor_roles": [],
+          "ancestor_titles": []
+        },
+        "to_ax_node": {
+          "role": "AXButton",
+          "title": "Track"
+        },
+        "to_anchor_crop_b64": "Yg==",
+        "x": 150,
+        "y": 120,
+        "to_x": 420,
+        "to_y": 120,
+        "duration_ms": 450,
+        "hold_ms": 80,
+        "modifiers": [
+          "alt"
+        ]
+      }
+    }
+  },
+  {
+    "direction": "python_to_swift",
+    "envelope": {
+      "id": "0b6f1c1e-0001-4000-8000-000000000091",
+      "ts": 1795000000000,
+      "type": "flight_path_preview",
+      "payload": {
+        "plan_id": "drag-plan",
+        "source": "compiled_skill",
+        "estimated_ms": 800,
+        "auto_confirm": false,
+        "steps": [
+          {
+            "action": "drag",
+            "step_id": "d1",
+            "risk_level": "caution",
+            "label": "Drag clip",
+            "x": 150,
+            "y": 120,
+            "to_x": 420,
+            "to_y": 120,
+            "duration_ms": 450,
+            "hold_ms": 80,
+            "modifiers": [
+              "alt"
+            ],
+            "index": 1,
+            "bbox": {
+              "x": 130,
+              "y": 100,
+              "w": 40,
+              "h": 40
+            },
+            "to_bbox": {
+              "x": 400,
+              "y": 100,
+              "w": 40,
+              "h": 40
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "direction": "python_to_swift",
+    "envelope": {
+      "id": "0b6f1c1e-0001-4000-8000-000000000092",
+      "ts": 1795000000000,
+      "type": "execute_step",
+      "payload": {
+        "action": "drag",
+        "step_id": "d1",
+        "risk_level": "caution",
+        "x": 150,
+        "y": 120,
+        "to_x": 420,
+        "to_y": 120,
+        "duration_ms": 450,
+        "hold_ms": 80,
+        "modifiers": [
+          "alt"
+        ],
+        "plan_id": "drag-plan",
+        "confirmed": true
+      }
+    }
+  },
+  {
+    "direction": "python_to_swift",
+    "envelope": {
+      "id": "0b6f1c1e-0001-4000-8000-000000000093",
+      "ts": 1795000000000,
+      "type": "flight_path_preview",
+      "payload": {
+        "plan_id": "hover-plan",
+        "source": "hybrid_vlm",
+        "estimated_ms": 420,
+        "auto_confirm": true,
+        "steps": [
+          {
+            "action": "hover",
+            "step_id": "h1",
+            "risk_level": "safe",
+            "x": 456.5,
+            "y": 531,
+            "duration_ms": 300,
+            "index": 1,
+            "label": "Reveal handle"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "direction": "python_to_swift",
+    "envelope": {
+      "id": "0b6f1c1e-0001-4000-8000-000000000094",
+      "ts": 1795000000000,
+      "type": "execute_step",
+      "payload": {
+        "action": "hover",
+        "step_id": "h1",
+        "risk_level": "safe",
+        "x": 456.5,
+        "y": 531,
+        "duration_ms": 300,
+        "plan_id": "hover-plan",
+        "confirmed": false
       }
     }
   }

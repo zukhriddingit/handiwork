@@ -29,7 +29,7 @@ from handiwork_core.contracts import (
     RunRequest,
     RunResult,
 )
-from handiwork_core.grounding.hybrid_grounder import model_target
+from handiwork_core.grounding.hybrid_grounder import drag_visible, model_target
 from handiwork_core.ipc import Session, TreeLimits
 from handiwork_core.memory.episodic_store import Store
 from handiwork_core.mood import StuckTracker, element_names, help_only
@@ -41,7 +41,7 @@ from handiwork_core.vlm.router import Router
 
 KEY_SYMBOLS = {"cmd": "⌘", "shift": "⇧", "alt": "⌥", "ctrl": "⌃", "fn": "fn "}
 LEGACY_DB = "data/handiwork.db"
-CLICKS = {"click", "double_click", "right_click"}
+CLICKS = {"click", "double_click", "right_click", "drag"}
 RECORDING_NAME = "Recorded task"
 # A stop sent over REST: the daemon flushes its buffered recorded_action messages with no
 # completion reply (agent-core/SCHEMA_REQUESTS.md). Keep listening until none has arrived for
@@ -114,6 +114,10 @@ def guide_instruction(answer):
         return (
             "Scroll " + ("up" if (answer.get("dy") or 0) < 0 else "down") + (f" in {label}" if label else "")
         )
+    if action == "hover":
+        return f"Hover over {label or 'the highlighted point'} until the control appears"
+    if action == "drag":
+        return f"Drag from the highlighted point to {answer['destination']}"
     verb = {"double_click": "Double-click", "right_click": "Right-click"}.get(action, "Click")
     return f"{verb} {label}" if label else verb
 
@@ -249,6 +253,7 @@ class Service:
                         await session.halo("idle")
                 session.active_plan = None
                 session.aborted.clear()
+                session.discarded.clear()
             try:
                 result = run.finish(error)
             except Exception as exc:
@@ -344,6 +349,14 @@ class Service:
                     await session.send("clear_overlay", {"what": "ghost_guide"})
                 else:
                     target = model_target(data, obs)
+                    if target.drop:
+                        if not drag_visible(target, obs, session.hello.get("screens", [])):
+                            raise CoreError("INVALID_MODEL_POINT")
+                        drop = target.drop
+                        destination = (drop.node or {}).get("title") or f"({drop.x:.0f}, {drop.y:.0f})"
+                        data = data | {"destination": destination}
+                        # Start on the exact grip, even for a handle inside a large AX canvas.
+                        target.node = None
                     x = obs["cursor"]["x"] if target.x is None else target.x
                     y = obs["cursor"]["y"] if target.y is None else target.y
                     bbox = target.bbox or dict(x=x - 10, y=y - 10, w=20, h=20)
@@ -456,18 +469,19 @@ class Service:
     def save_recording(self, name, records, site=None):
         if not records:
             raise CoreError("EMPTY_RECORDING")
+        context = {}
         if name:
-            skill, defaults = compile_recording(name, records.values())
+            skill, defaults = compile_recording(name, records.values(), context=context)
             existing = self.store.lookup(skill["bundle_id"], name)
         else:
             # An unnamed recording never replaces an earlier one: give it a name of its own.
             base = f"{RECORDING_NAME} {time.strftime('%Y-%m-%d %H:%M:%S')}"
             name, counter = base, 1
-            skill, defaults = compile_recording(name, records.values())
+            skill, defaults = compile_recording(name, records.values(), context=context)
             while self.store.lookup(skill["bundle_id"], name):
                 counter += 1
                 name = f"{base} ({counter})"
-                skill, defaults = compile_recording(name, records.values())
+                skill, defaults = compile_recording(name, records.values(), context=context)
             existing = None
         # The site the actions happened on, from the recorded actions in the skill's app (an agent
         # starts a recording from a terminal, before the user switches to the browser). The look
@@ -485,7 +499,7 @@ class Service:
             skill.update(skill_id=existing[0]["skill_id"], version=existing[0]["version"] + 1)
         else:
             skill["skill_id"] = self.store.available_skill_id(skill["skill_id"])
-        self.store.save(skill, name, {"defaults": defaults})
+        self.store.save(skill, name, context | {"defaults": defaults})
         return {
             "skill_id": skill["skill_id"],
             "name": name,

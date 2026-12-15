@@ -1,0 +1,14 @@
+id: sandbox_board_move_card
+category: drift
+title: Move a card to Review and assign a reviewer
+modes: [sim, real]
+sandbox: board
+drift_types: [moved, renamed, renamed_id, popup, combined]
+max_steps: 12
+safety: sandbox_only
+check:
+  type: sandbox_state
+undo:
+  description: The board lives only in this tab and the server's in-memory run state.
+  steps:
+    - close_browser_tabs: {url_contains: "run={run_id}"}

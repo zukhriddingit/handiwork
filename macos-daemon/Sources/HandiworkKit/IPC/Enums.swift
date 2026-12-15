@@ -4,6 +4,8 @@ public enum ActionType: String, Codable, Sendable, CaseIterable {
     case click
     case doubleClick = "double_click"
     case rightClick = "right_click"
+    case drag
+    case hover
     case type
     case hotkey
     case scroll
@@ -11,7 +13,7 @@ public enum ActionType: String, Codable, Sendable, CaseIterable {
     /// Actions whose x, y are a screen target the cursor glides to.
     public var usesPointer: Bool {
         switch self {
-        case .click, .doubleClick, .rightClick, .scroll: true
+        case .click, .doubleClick, .rightClick, .drag, .hover, .scroll: true
         case .type, .hotkey: false
         }
     }
@@ -70,6 +72,7 @@ public enum ExecutionErrorCode: String, Codable, Sendable, CaseIterable {
     case notTrusted = "NOT_TRUSTED"
     case destructiveNotConfirmed = "DESTRUCTIVE_NOT_CONFIRMED"
     case badRequest = "BAD_REQUEST"
+    case dropRefused = "DROP_REFUSED"
 }
 
 public enum ConfirmReason: String, Codable, Sendable, CaseIterable {

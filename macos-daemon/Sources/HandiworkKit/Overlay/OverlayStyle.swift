@@ -87,6 +87,14 @@ enum StepWording {
         switch step.action {
         case .click: return "Click \(label)"
         case .doubleClick: return "Double-click \(label)"
+        case .hover: return "Hover \(label) · \(step.durationMs ?? Hover.durationMs) ms"
+        case .drag:
+            // A model may describe the whole gesture ("Drag clip to V1").
+            // Remove the redundant verb only for display, before truncation.
+            let text = step.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let words = text.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+            let target = words.count == 2 && words[0].lowercased() == "drag" ? String(words[1]) : text
+            return "Drag \(keySymbols(step))\(quoted(target))"
         case .rightClick: return "Right-click \(label)"
         case .scroll: return "Scroll \(step.label.isEmpty ? "" : label)".trimmingCharacters(in: .whitespaces)
         case .type:

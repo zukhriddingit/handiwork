@@ -1,0 +1,137 @@
+{
+  "focus": [
+    {
+      "description": "Current position",
+      "enabled": true,
+      "focused": true,
+      "frame": {
+        "h": 27,
+        "w": 117,
+        "x": 407,
+        "y": 380
+      },
+      "identifier": "QApplication.MainWindow.centralWidget.Player.DockToolBar.TimeSpinBox",
+      "idx": 62,
+      "parent": 0,
+      "role": "AXIncrementor",
+      "title": "Current position",
+      "value": "180"
+    },
+    {
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "h": 21,
+        "w": 97,
+        "x": 410,
+        "y": 383
+      },
+      "identifier": "QApplication.MainWindow.centralWidget.Player.DockToolBar.TimeSpinBox.TimeSpinBoxLineEdit",
+      "idx": 63,
+      "parent": 62,
+      "role": "AXTextField",
+      "title": null,
+      "value": "00:00:06.000"
+    }
+  ],
+  "select": {
+    "action": "hotkey",
+    "key": "a",
+    "modifiers": [
+      "cmd"
+    ],
+    "risk_level": "safe",
+    "label": "Select all in the Timeline position field so it can be replaced with 00:00:00.000"
+  },
+  "fields": [
+    {
+      "description": "Current position",
+      "frame": {
+        "h": 27,
+        "w": 117,
+        "x": 407,
+        "y": 380
+      },
+      "idx": 62,
+      "parent": 0,
+      "role": "AXIncrementor",
+      "value": "0"
+    },
+    {
+      "frame": {
+        "h": 21,
+        "w": 97,
+        "x": 410,
+        "y": 383
+      },
+      "idx": 63,
+      "parent": 62,
+      "role": "AXTextField",
+      "value": "00:00:00.000"
+    },
+    {
+      "description": "Total Duration",
+      "frame": {
+        "h": 27,
+        "w": 88,
+        "x": 542,
+        "y": 380
+      },
+      "idx": 65,
+      "parent": 0,
+      "role": "AXStaticText",
+      "value": "00:00:08.000"
+    },
+    {
+      "frame": {
+        "h": 16,
+        "w": 56,
+        "x": 168,
+        "y": 508
+      },
+      "idx": 111,
+      "parent": 0,
+      "role": "AXStaticText",
+      "value": "00:00:00"
+    },
+    {
+      "frame": {
+        "h": 16,
+        "w": 56,
+        "x": 294,
+        "y": 508
+      },
+      "idx": 112,
+      "parent": 0,
+      "role": "AXStaticText",
+      "value": "00:00:04"
+    },
+    {
+      "frame": {
+        "h": 32,
+        "w": 84,
+        "x": 229,
+        "y": 558
+      },
+      "idx": 113,
+      "parent": 0,
+      "role": "AXStaticText",
+      "value": "ember.mp4<br>00:00:08.000"
+    }
+  ],
+  "prior_duration": "00:00:00.033",
+  "drags": [
+    [
+      49.152,
+      202.04,
+      169.984,
+      574.0
+    ],
+    [
+      287.744,
+      574.0,
+      204.8,
+      574.0
+    ]
+  ]
+}

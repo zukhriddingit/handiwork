@@ -93,6 +93,16 @@
     if (effect && effect.beacon) this.beacons.push(this.publicState());
   };
 
+  HandiworkModel.prototype.drag = function (source, destination) {
+    var start = this.elements[source], end = this.elements[destination];
+    if (this.popupShown() || !start || !end || !this.isVisible(start) || !this.isVisible(end)
+        || end.on_drop.from !== source) return false;
+    this.focus = null;
+    this.selectAll = false;
+    this._apply(end.on_drop);
+    return true;
+  };
+
   HandiworkModel.prototype.clickKey = function (key) {
     if (this.popupShown()) {
       for (var i = 0; i < this.popup.buttons.length; i++) {
@@ -258,6 +268,7 @@
         p.node.appendChild(table);
         nodes.tables.push({ item: tb, node: table });
       });
+      var dragged = null;
       view.elements.forEach(function (e) {
         var n;
         if (e.kind === "text") {
@@ -279,6 +290,27 @@
         n.id = e.dom_id;
         n.className = "control kind-" + e.kind;
         n.setAttribute("data-key", e.key);
+        if (view.elements.some(function (target) { return target.on_drop.from === e.key; })) {
+          n.draggable = true;
+          n.style.cursor = "grab";
+          n.addEventListener("dragstart", function (event) {
+            dragged = e.key;
+            event.dataTransfer.setData("text/plain", e.label);
+            event.dataTransfer.effectAllowed = "move";
+          });
+          n.addEventListener("dragend", function () { dragged = null; });
+        }
+        if (e.on_drop.from) {
+          n.style.borderStyle = "dashed";
+          n.addEventListener("dragover", function (event) {
+            if (dragged === e.on_drop.from) event.preventDefault();
+          });
+          n.addEventListener("drop", function (event) {
+            event.preventDefault();
+            if (model.drag(dragged, e.key)) render();
+            dragged = null;
+          });
+        }
         n.addEventListener("click", function () { model.clickKey(e.key); render(); });
         var p = parentOf(e);
         place(n, e.frame, p.frame);

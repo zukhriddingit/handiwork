@@ -134,11 +134,13 @@ class Daemon:
             )
 
     def pump(self, ws):
-        while True:
+        for _ in range(2048):
             env = receive(ws)
             self.respond(ws, env)
             if env["type"] == "cursor_halo_state" and env["payload"]["state"] == "idle":
                 return
+
+        raise AssertionError('daemon did not return to idle')
 
     def run(self, client, ws, arm=COMPILED, **options):
         with ThreadPoolExecutor() as pool:
@@ -159,6 +161,10 @@ def test_all_arms_cold_repeat_and_heal(client, observation):
             assert result["ok"] and daemon.stage == 4 and daemon.typed == "report"
             assert result["telemetry"]["vlm_calls"] == 5 and result["telemetry"]["input_tokens"] > 0
             assert result["compiled"] == (arm == COMPILED)
+            assert all(
+                m["payload"].get("include_post_ax_hash", True)
+                for m in daemon.messages if m["type"] == "execute_step"
+            )
             includes = [m["payload"]["include"] for m in daemon.messages if m["type"] == "observe_request"]
             expected = ["ax_tree", "window"] if arm == PURE else ["ax_tree", "window", "crop"]
             assert includes == ([["ax_tree"]] if arm == COMPILED else []) + [expected] * 5
@@ -168,6 +174,8 @@ def test_all_arms_cold_repeat_and_heal(client, observation):
             ["ax_tree"]
         ] * 6  # Includes pre-type and end-of-replay dialog checks.
         assert warm["ok"] and warm["telemetry"]["vlm_calls"] == 0 and daemon.typed == "updated"
+        executed = [m["payload"] for m in daemon.messages if m["type"] == "execute_step"]
+        assert [p["include_post_ax_hash"] for p in executed] == [False] * 4
         daemon.reset()
         daemon.drift = True
         repair = daemon.run(client, ws, selector_signals=["ax"])
@@ -377,8 +385,8 @@ def test_stale_replies_time_out(client, observation, monkeypatch):
 
     ask = Session.ask
 
-    async def short(self, kind, payload, response, timeout=None):
-        return await ask(self, kind, payload, response, 0.1)
+    async def short(self, kind, payload, response, timeout=None, **kwargs):
+        return await ask(self, kind, payload, response, 0.1, **kwargs)
 
     monkeypatch.setattr(Session, "ask", short)
     with client.websocket_connect("/ws") as ws, ThreadPoolExecutor() as pool:
@@ -534,9 +542,9 @@ def test_lazy_phash_and_historical_estimate(client, observation):
         includes = [m["payload"]["include"] for m in daemon.messages if m["type"] == "observe_request"]
         assert includes == [
             ["ax_tree"],
-            ["window"],
+            ["ax_tree", "window"],
             ["ax_tree"],
-            ["window"],
+            ["ax_tree", "window"],
             ["ax_tree"],  # pre-type dialog check
             ["ax_tree", "window"],
             ["ax_tree"],
@@ -641,9 +649,12 @@ def test_type_after_tab_rechecks_for_dialogs(client, observation):
     with client.websocket_connect("/ws") as ws:
         result = d.run(client, ws)
     assert result["ok"] and len(result["steps"]) == 3
-    assert [m["payload"]["include"] for m in d.messages if m["type"] == "observe_request"] == [
-        ["ax_tree"]
-    ] * 2
+    # Each action needs evidence that no unexpected dialog would receive it,
+    # including Tab when the first type cleared the observation.
+    assert [
+        m["payload"]["include"] if m["type"] == "observe_request" else m["payload"]["action"]
+        for m in d.messages if m["type"] in {"observe_request", "execute_step"}
+    ] == [["ax_tree"], "type", ["ax_tree"], "hotkey", ["ax_tree"], "type"]
 
 
 def test_replayed_return_is_judged_on_a_fresh_tree(client, observation):
@@ -906,7 +917,7 @@ def test_observe_diagnostic(client, observation):
         job = pool.submit(client.post, "/api/run", json=EXAMPLE)
         assert receive(ws)["type"] == "cursor_halo_state"
         req = receive(ws)
-        assert req["payload"]["max_depth"] == 40 and req["payload"]["max_nodes"] == 600
+        assert req["payload"]["max_depth"] == 40 and req["payload"]["max_nodes"] == 1200
         assert client.post("/api/observe").status_code == 409
         send(ws, "error", {"code": "test", "message": "stop"}, req["id"])
         assert not job.result(timeout=2).json()["ok"]
@@ -1506,3 +1517,15 @@ def test_same_popup_dismissal_has_one_extra_attempt(client, observation, misses)
     assert result["error"] == (None if misses == 1 else "DIALOG_STILL_PRESENT")
     assert result["telemetry"]["vlm_calls"] == 2
     assert [s["step_id"] for s in result["steps"]].count("s1_dismiss") == 2
+
+
+def test_discarded_requests_end_with_run(client, observation, monkeypatch):
+    from handiwork_core.runner import Run
+
+    async def perform(run, *_):
+        run.session.discarded.append("last-verification")
+
+    monkeypatch.setattr(Run, "perform", perform)
+    with client.websocket_connect("/ws") as ws:
+        assert Daemon(observation).run(client, ws)["ok"]
+        assert not client.app.state.service.session.discarded

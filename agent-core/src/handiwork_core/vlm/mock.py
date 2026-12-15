@@ -87,6 +87,11 @@ class MockProvider(Provider):
             action=None,
             label=None,
             ax_id=None,
+            to_ax_id=None,
+            to_x=None,
+            to_y=None,
+            duration_ms=None,
+            hold_ms=None,
             x=None,
             y=None,
             text=None,
@@ -154,6 +159,20 @@ class MockProvider(Provider):
                 answer.update(x=max(0, min(1, nx)), y=max(0, min(1, ny)))
             else:
                 answer["ax_id"] = target_id
+        if answer["action"] == "drag":
+            drop_id = match(step.get("to_target") or step.get("to_ax_selector"), elements)
+            if drop_id is None and index < len(task.get("steps", [])):
+                drop_id = match(task["steps"][index].get("to_target"), elements)
+            if drop_id in marks and not pure:
+                answer["to_ax_id"] = drop_id
+            elif drop_id:
+                x, y = center(elements[drop_id]["frame"])
+                answer["to_x"], answer["to_y"] = fractions(window(obs), x, y)
+            elif target_id and (offset := step.get("to_offset")):
+                x, y = center(elements[target_id]["frame"])
+                answer["to_x"], answer["to_y"] = fractions(window(obs), x + offset["dx"], y + offset["dy"])
+            else:
+                raise CoreError("MOCK_TARGET_MISSING")
         answer["label"] = answer["label"] or (elements.get(target_id, {}).get("title")) or step["action"]
         answer["remaining_steps"] = [answer["label"]]
         return json.dumps(answer)

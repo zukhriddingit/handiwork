@@ -34,6 +34,7 @@ for (const c of input.cases) {
   const results = [];
   for (const op of c.ops) {
     if (op[0] === 'click') results.push(m.clickKey(op[1]));
+    else if (op[0] === 'drag') results.push(m.drag(op[1], op[2]));
     else if (op[0] === 'at') results.push(m.clickAt(op[1], op[2]));
     else if (op[0] === 'type') results.push(m.typeText(op[1]));
     else if (op[0] === 'key') results.push(m.pressKey(op[1], op[2]));
@@ -52,6 +53,8 @@ def _python(view: dict, ops: list) -> dict:
     for op in ops:
         if op[0] == "click":
             results.append(m.click_key(op[1]))
+        elif op[0] == "drag":
+            results.append(m.drag(op[1], op[2]))
         elif op[0] == "at":
             results.append(m.click_at(op[1], op[2]))
         elif op[0] == "type":
@@ -79,7 +82,10 @@ def _ops(spec: dict, view: dict) -> list[list]:
     for s in task_steps(spec):
         if dismiss:
             ops.append(["click", dismiss])
-        ops.append(["click", s["target"]] if s["action"] == "click" else ["type", s["text"]])
+        if s["action"] == "drag":
+            ops.append(["drag", s["target"], s["to_target"]])
+        else:
+            ops.append(["click", s["target"]] if s["action"] == "click" else ["type", s["text"]])
     if dismiss:
         ops.append(["click", dismiss])
     ops += [

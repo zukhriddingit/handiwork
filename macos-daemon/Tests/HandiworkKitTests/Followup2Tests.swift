@@ -175,7 +175,7 @@ struct Followup2Tests {
         let base = ObservationPayload(bundleID: "test", screenScale: 1, cursor: IPCPoint(.zero))
         let entry = WindowListEntry(windowID: 1, pid: 1, title: nil, frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let start = ContinuousClock.now
-        let payload = await service.observationWithImages(include: [.window, .crop], cursor: .zero) { (base, entry, false) }
+        let payload = await service.observationWithImages(include: [.window, .crop], cursor: .zero) { (base, entry) }
         let elapsed = ContinuousClock.now - start
         #expect(requests.value == 2, "both image captures requested")
         #expect(elapsed >= cropper.timeout && elapsed < .seconds(1))

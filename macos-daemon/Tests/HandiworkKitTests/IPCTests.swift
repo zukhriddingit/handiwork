@@ -26,6 +26,25 @@ struct IPCTests {
         #expect(seen == Set(InboundMessage.allTypes))
     }
 
+    @Test func discardedRequestBounds() throws {
+        let file = Repo.ipcExamples.deletingLastPathComponent().appendingPathComponent("discarded_request_ids.json")
+        let examples = try Repo.json(file) as! [String: [Any]]
+        var env = try Self.examples().first { $0.envelope["type"] as? String == "flight_path_preview" }!.envelope
+        var payload = env["payload"] as! [String: Any]
+        for (group, cases) in examples {
+            for ids in cases {
+                payload["discarded_request_ids"] = ids
+                env["payload"] = payload
+                let data = try JSONSerialization.data(withJSONObject: env)
+                if group == "valid" {
+                    _ = try IPCCodec.decodeInbound(data)
+                } else {
+                    #expect(throws: IPCDecodeError.self) { try IPCCodec.decodeInbound(data) }
+                }
+            }
+        }
+    }
+
     @Test("execute_step without optional fields gets the documented defaults")
     func executeStepDefaults() throws {
         let ex = try Self.examples().first { ($0.envelope["id"] as? String) == "0b6f1c1e-000b-4000-8000-00000000000b" }!
@@ -39,6 +58,7 @@ struct IPCTests {
         #expect(s.x == nil && s.y == nil && s.text == nil && s.dx == nil && s.dy == nil)
         #expect(s.riskLevel == .caution)
         #expect(s.confirmed == false)
+        #expect(s.includePostAXHash)
 
         let bare = #"{"id":"x","ts":1,"type":"execute_step","payload":{"plan_id":"p","step_id":"s","action":"type","text":"hi"}}"#
         guard case .executeStep(let b) = try IPCCodec.decodeInbound(Data(bare.utf8)).message else {
@@ -55,7 +75,10 @@ struct IPCTests {
             try IPCCodec.decodeInbound(all.first { ($0.envelope["id"] as? String) == id }!.data).message
         }
         guard case .flightPathPreview(let p) = try decode("0b6f1c1e-0009-4000-8000-000000000009") else { Issue.record("preview"); return }
+        #expect(p.discardedRequestIDs == ["8f046555-11b9-4895-b270-9eff40ef7772"])
         #expect(p.planID == "plan-7f3a" && p.source == .compiledSkill && p.estimatedMs == 280 && !p.autoConfirm)
+        guard case .executeStep(let click) = try decode("0b6f1c1e-000a-4000-8000-00000000000a") else { Issue.record("click"); return }
+        #expect(!click.includePostAXHash)
         #expect(p.steps.count == 3 && p.steps[2].x == nil && p.steps[2].bbox == nil && p.steps[0].bbox == IPCRect(x: 380, y: 300, w: 96, h: 36))
         guard case .observeRequest(let o) = try decode("0b6f1c1e-000d-4000-8000-00000000000d") else { Issue.record("observe"); return }
         #expect(o.includeSet == [.axTree, .window] && o.maxDepth == 12 && o.maxNodes == 400)
@@ -69,7 +92,7 @@ struct IPCTests {
     func emptyPayloadDefaults() throws {
         guard case .observeRequest(let o) = try IPCCodec.decodeInbound(Data(#"{"id":"a","ts":1,"type":"observe_request","payload":{}}"#.utf8)).message
         else { Issue.record("observe"); return }
-        #expect(o.includeSet == [.axTree, .window, .crop] && o.maxDepth == 40 && o.maxNodes == 600)
+        #expect(o.includeSet == [.axTree, .window, .crop] && o.maxDepth == 40 && o.maxNodes == 1200)
         guard case .clearOverlay(let c) = try IPCCodec.decodeInbound(Data(#"{"id":"b","ts":1,"type":"clear_overlay","payload":{}}"#.utf8)).message
         else { Issue.record("clear"); return }
         #expect(c.what == .all)

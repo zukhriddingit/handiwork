@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mlt LC_NUMERIC="C" title="Shotcut">
+      <profile width="1280" height="720" progressive="1" sample_aspect_num="1" sample_aspect_den="1" display_aspect_num="16" display_aspect_den="9" frame_rate_num="30" frame_rate_den="1" colorspace="709" />
+      <chain id="source" out="239"><property name="resource">ember.mp4</property>
+        <property name="mlt_service">avformat</property>
+        <property name="shotcut:producer">avformat</property></chain>
+      <playlist id="main_bin"><property name="xml_retain">1</property>
+        <entry producer="source" in="0" out="239" /></playlist>
+      <producer id="black"><property name="resource">black</property>
+        <property name="mlt_service">color</property></producer>
+      <playlist id="background"><entry producer="black" in="0" out="0" /></playlist>
+      <playlist id="playlist0"><property name="shotcut:video">1</property></playlist>
+      <tractor id="tractor0" in="0" out="0">
+        <property name="shotcut">1</property><property name="shotcut:projectAudioChannels">2</property>
+        <track producer="background" /><track producer="playlist0" />
+      </tractor></mlt>

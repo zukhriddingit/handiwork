@@ -79,7 +79,7 @@ public enum FixtureFactory {
             windowB64: tinyJPEG, windowImageSize: IPCSize(w: 1280, h: 939),
             cropB64: tinyJPEG, cropFrame: IPCRect(CaptureGeometry.cropFrame(center: CGPoint(x: -1072, y: 158), scale: 2)),
             imageMediaType: .jpeg, screenScale: 2, cursor: IPCPoint(x: -1072, y: 158), windowNumber: 4127,
-            pageOrigin: "https://example.com"
+            pageOrigin: "https://example.com", capturedPID: 4242, observationID: "capture-1"
         )
     }
 
@@ -133,10 +133,15 @@ public enum FixtureFactory {
             ("user_confirm_plan", env(.userConfirmPlan(UserConfirmPlanPayload(planID: "plan-7f3a", approved: true, reason: .space, heldFor: .autopilotOff)))),
             ("user_confirm_plan_jiggle", env(.userConfirmPlan(UserConfirmPlanPayload(planID: "plan-7f3a", approved: false, reason: .mouseJiggle)))),
             ("record_consent", env(.recordConsent(.init(.space)), replyTo: "00000000-0000-4000-8000-000000000001")),
-            ("recorded_action", env(.recordedAction(RecordedActionPayload(
+            ("recorded_action_click", env(.recordedAction(RecordedActionPayload(
                 seq: 0, actionType: .click, x: -1072, y: 158, modifiers: [], axSelector: selector, axNode: node,
                 anchorCropB64: tinyJPEG, bundleID: "com.google.Chrome", windowTitle: "Settings sandbox",
                 windowFrame: IPCRect(x: -1400, y: 40, w: 1200, h: 880), pageOrigin: "https://example.com")))),
+            ("recorded_action", env(.recordedAction(RecordedActionPayload(
+                seq: 3, actionType: .drag, x: -1072, y: 158, modifiers: [.alt],
+                toX: -820, toY: 250, durationMs: 450, holdMs: 80, toAXSelector: selector, toAXNode: node,
+                toAnchorCropB64: tinyJPEG, axSelector: selector, axNode: node, anchorCropB64: tinyJPEG,
+                bundleID: "com.google.Chrome", windowTitle: "Drag sandbox")))),
             ("recorded_action_type", env(.recordedAction(RecordedActionPayload(
                 seq: 1, actionType: .type, text: "report", bundleID: "com.google.Chrome", windowTitle: "Settings sandbox")))),
             ("recorded_action_hotkey", env(.recordedAction(RecordedActionPayload(

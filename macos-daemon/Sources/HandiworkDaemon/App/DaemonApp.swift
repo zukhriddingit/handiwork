@@ -20,6 +20,15 @@ final class SocketSink: MessageSink {
         }
     }
 
+    func deadlineSender() -> (@Sendable (OutboundEnvelope) -> Void)? {
+        guard let generation else { return nil }
+        return { [continuation, client] envelope in
+            if let data = try? IPCCodec.encode(envelope),
+               case .enqueued = continuation.yield((generation, data)) { return }
+            Task { await client.failConnection(generation) }
+        }
+    }
+
     func send(_ envelope: OutboundEnvelope) {
         guard let generation else { return }
         do {
@@ -112,6 +121,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         auto.state = core.autopilotAllowed ? .on : .off
         auto.target = self
         menu.addItem(auto)
+        let fast = NSMenuItem(title: "Fast Replay: shorter Autopilot previews", action: #selector(toggleFastReplay), keyEquivalent: "")
+        fast.state = core.config.fastReplay ? .on : .off
+        fast.target = self
+        menu.addItem(fast)
         let recordTitle = core.isRecording ? "Stop Recording" : "Start Recording"
         let rec = NSMenuItem(title: recordTitle + (shortcuts.record.map { " (\($0.label))" } ?? ""), action: #selector(toggleRecording), keyEquivalent: "")
         rec.target = self
@@ -138,6 +151,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func toggleAutopilot() {
         core?.autopilotAllowed.toggle()
+    }
+
+    @objc private func toggleFastReplay() {
+        guard let core else { return }
+        core.config.fastReplay.toggle()
+        UserDefaults.standard.set(core.config.fastReplay, forKey: "fastReplay")
+        refresh()
     }
 
     @objc private func toggleRecording() {
@@ -245,6 +265,8 @@ final class DaemonApp: NSObject, NSApplicationDelegate {
             screens: SystemScreens(),
             probe: probe
         ), config: tuning.coreConfig, shortcuts: shortcuts)
+        core.config.fastReplay = UserDefaults.standard.bool(forKey: "fastReplay")
+        if core.config.fastReplay { HandiworkLog.info("Fast Replay enabled") }
         self.core = core
 
         if !headless {

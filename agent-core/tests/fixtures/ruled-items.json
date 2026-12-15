@@ -1,0 +1,295 @@
+{
+  "fields": [
+    {
+      "idx": 62,
+      "role": "AXIncrementor",
+      "description": "Current position",
+      "value": "0",
+      "parent": 0,
+      "frame": {
+        "h": 27,
+        "w": 117,
+        "x": 407,
+        "y": 380
+      }
+    },
+    {
+      "idx": 63,
+      "role": "AXTextField",
+      "value": "00:00:00.000",
+      "parent": 62,
+      "frame": {
+        "h": 21,
+        "w": 97,
+        "x": 410,
+        "y": 383
+      }
+    },
+    {
+      "idx": 65,
+      "role": "AXStaticText",
+      "description": "Total Duration",
+      "value": "00:00:09.333",
+      "parent": 0,
+      "frame": {
+        "h": 27,
+        "w": 88,
+        "x": 542,
+        "y": 380
+      }
+    },
+    {
+      "idx": 111,
+      "role": "AXStaticText",
+      "value": "00:00:00",
+      "parent": 0,
+      "frame": {
+        "h": 16,
+        "w": 56,
+        "x": 168,
+        "y": 508
+      }
+    },
+    {
+      "idx": 112,
+      "role": "AXStaticText",
+      "value": "00:00:04",
+      "parent": 0,
+      "frame": {
+        "h": 16,
+        "w": 56,
+        "x": 294,
+        "y": 508
+      }
+    },
+    {
+      "idx": 113,
+      "role": "AXStaticText",
+      "value": "00:00:08",
+      "parent": 0,
+      "frame": {
+        "h": 16,
+        "w": 56,
+        "x": 421,
+        "y": 508
+      }
+    }
+  ],
+  "looks": {
+    "0": {
+      "position": "00:00:00.000",
+      "duration": "00:00:00.033",
+      "ticks": 1,
+      "tooltip": null
+    },
+    "1": {
+      "position": "00:00:00.000",
+      "duration": "00:00:09.333",
+      "ticks": 3,
+      "tooltip": null
+    },
+    "2": {
+      "position": "00:00:00.000",
+      "duration": "00:00:08.367",
+      "ticks": 3,
+      "tooltip": {
+        "idx": 114,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:08.000",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 309,
+          "y": 558
+        }
+      }
+    },
+    "5": {
+      "position": "00:00:06.000",
+      "duration": "00:00:08.367",
+      "ticks": 3,
+      "tooltip": {
+        "idx": 114,
+        "role": "AXStaticText",
+        "value": "00:00:06.200",
+        "parent": 0,
+        "frame": {
+          "h": 16,
+          "w": 84,
+          "x": 377,
+          "y": 502
+        }
+      }
+    },
+    "6": {
+      "position": "00:00:06.000",
+      "duration": "00:00:06.500",
+      "ticks": 2,
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.133",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 81,
+          "x": 372,
+          "y": 550
+        }
+      }
+    },
+    "7": {
+      "position": "00:00:06.000",
+      "duration": "00:00:06.000",
+      "ticks": 2,
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:05.633",
+        "parent": 0,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 360,
+          "y": 550
+        }
+      }
+    },
+    "37": {
+      "position": "00:00:00.367",
+      "duration": "00:00:06.033",
+      "ticks": 2,
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "+00:00.033 = 00:00:05.667",
+        "parent": 0,
+        "frame": {
+          "h": 16,
+          "w": 170,
+          "x": 382,
+          "y": 558
+        }
+      }
+    },
+    "38": {
+      "position": "00:00:00.367",
+      "duration": "00:00:06.133",
+      "ticks": 2,
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "+00:00.100 = 00:00:05.767",
+        "parent": 0,
+        "frame": {
+          "h": 16,
+          "w": 166,
+          "x": 385,
+          "y": 538
+        }
+      }
+    },
+    "39": {
+      "position": "00:00:00.367",
+      "duration": "00:00:06.367",
+      "ticks": 2,
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "+00:00.233 = 00:00:06.000",
+        "parent": 0,
+        "frame": {
+          "h": 16,
+          "w": 171,
+          "x": 392,
+          "y": 538
+        }
+      }
+    },
+    "40": {
+      "position": "00:00:00.367",
+      "duration": "00:00:06.367",
+      "ticks": 2,
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "+00:00.233 = 00:00:06.000",
+        "parent": 0,
+        "frame": {
+          "h": 16,
+          "w": 171,
+          "x": 392,
+          "y": 538
+        }
+      }
+    },
+    "41": {
+      "position": "00:00:00.367",
+      "duration": "00:00:06.367",
+      "ticks": 2,
+      "tooltip": {
+        "idx": 113,
+        "role": "AXStaticText",
+        "value": "+00:00.233 = 00:00:06.000",
+        "parent": 0,
+        "frame": {
+          "h": 16,
+          "w": 171,
+          "x": 392,
+          "y": 538
+        }
+      }
+    }
+  },
+  "drags": {
+    "1": [
+      40.96,
+      234.0,
+      204.8,
+      526.4
+    ],
+    "2": [
+      326.4512,
+      574.0,
+      285.2864,
+      574.0
+    ],
+    "6": [
+      416.0,
+      565.84,
+      347.599872,
+      565.84
+    ],
+    "7": [
+      360.79616,
+      565.84,
+      335.99488,
+      565.84
+    ],
+    "38": [
+      346.112,
+      553.6,
+      361.472,
+      553.6
+    ],
+    "39": [
+      349.60384,
+      553.6,
+      368.64,
+      553.6
+    ],
+    "40": [
+      366.16192,
+      553.6,
+      353.4848,
+      553.6
+    ],
+    "41": [
+      358.4,
+      553.6,
+      380.47744,
+      553.6
+    ]
+  }
+}

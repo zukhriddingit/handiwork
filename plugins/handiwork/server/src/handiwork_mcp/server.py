@@ -90,6 +90,13 @@ ERROR_HINTS = {
     "a dialog, a popup, another window). observe cannot see such overlays. Ask the user to dismiss "
     "whatever covers the app, then retry.",
     "USER_ABORT": "The user stopped the run on the Mac (Esc, or moved the mouse). Ask before retrying.",
+    "DROP_REFUSED": "Handiwork cancelled a drag at the drop instead of releasing it: it could not confirm "
+    "the drop spot was safe, so nothing was dropped. "
+    "Call observe to check the app's state before retrying.",
+    "EFFECT_CHANGED": "A drag ran but changed something other than what it changed when the task was "
+    "learned (for example it trimmed a clip instead of adding a fade), so Handiwork stopped and did not "
+    "save the repair. The last step's change is still in the app: call observe, ask the user whether to "
+    "undo it, and do not start the task again on your own.",
     "CALLER_ABORT": "The run was stopped by abort_run.",
     "DESTRUCTIVE_NOT_CONFIRMED": "A step that sends, pays or deletes was not approved with Space on the Mac. "
     "Do not start it again on your own: ask the user first.",
@@ -234,9 +241,15 @@ def result_view(result):
     ok = bool(result.get("ok"))
     if ok and calls == 0 and steps:
         summary = f"Replayed a stored skill: {len(steps)} steps, zero model calls."
-    elif ok and sources["healed"]:
+    elif ok and sources["healed"] and telemetry.get("heals_saved"):
         summary = (
             f"The app had changed: Handiwork repaired {sources['healed']} step(s) and patched the skill."
+        )
+    elif ok and sources["healed"]:
+        # Gemini r27 nit 1: a repair that could not be verified is not saved.
+        summary = (
+            f"The app had changed: Handiwork repaired {sources['healed']} step(s) with the model; "
+            "the stored skill was kept as it was."
         )
     elif ok and result.get("compiled"):
         summary = (

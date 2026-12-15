@@ -40,6 +40,10 @@ def test_shared_fixture_row_and_result_validate():
     runs = json.loads((FIX / "run_examples.json").read_text())
     assert row_problems(runs["eval_row"]) == []
     assert run_result_problems(runs["run_result"]) == []
+    # Round 28 (D4): a drag stopped for another effect is a failed run with a failed step.
+    stopped = runs["effect_changed_result"]
+    assert run_result_problems(stopped) == []
+    assert not stopped["ok"] and stopped["steps"][-1]["error_code"] == "EFFECT_CHANGED"
 
 
 def test_build_row_validates_and_copies_telemetry():
@@ -162,12 +166,18 @@ def test_click_error_alignment_with_popup_dismissal():
     ) == pytest.approx(5.0)
 
 
+def test_drag_scores_grip_and_drop():
+    layout = {"elements": {k: dict(x=x, y=0, w=20, h=20) for k, x in (("a", 0), ("b", 50))}}
+    drag = dict(action="drag", x=10, y=10, to_x=60, to_y=14)
+    assert click_error_px([drag], layout, ["a", "b"]) == 2
+
+
 def test_mock_script_is_valid_and_covers_every_sandbox():
     script = build_mock_script(
         aliases={"sandbox_exporter_export_csv": ["sandbox_exporter_export_csv__l0001"]}
     )
     assert mock_script_problems(script) == []
-    assert len(script["tasks"]) == 6
+    assert len(script["tasks"]) == 7
     ex = script["tasks"]["sandbox_exporter_export_csv"]
     assert ex["steps"][0]["target"] == {"identifier": "btn-export", "title": "Export", "role": "AXButton"}
     assert ex["steps"][3] == {"action": "type", "text": "q3_report", "label": "Type the file name"}

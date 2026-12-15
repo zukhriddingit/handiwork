@@ -333,7 +333,7 @@ struct DiagnosticsTests {
         #expect(o.maxDepth == 40 && o.maxNodes == 600 && o.repeatCount == 2 && o.intervalMs == 1000 && o.include == [.axTree])
         guard case .dumpObservation(let d) = DaemonArguments.parse(["d", "--dump-observation"]) else { return }
         #expect(d == DumpOptions())
-        #expect(d.maxDepth == 40 && d.maxNodes == 600 && !d.summary && !d.enableWebAX && d.target == .frontmost)
+        #expect(d.maxDepth == 40 && d.maxNodes == 1200 && !d.summary && !d.enableWebAX && d.target == .frontmost)
         guard case .dumpObservation(let p) = DaemonArguments.parse(["d", "--dump-observation", "--pid", "42"]) else { return }
         #expect(p.target == .pid(42))
 

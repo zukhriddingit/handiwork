@@ -233,6 +233,21 @@ struct ActuatorTests {
         #expect(Array(ev.suffix(2)) == [.mouseDown(.left, CGPoint(x: -700, y: 300), clickState: 1), .mouseUp(.left, CGPoint(x: -700, y: 300), clickState: 1)])
     }
 
+    @Test("Fast Replay still checks takeover between cursor posts")
+    func fastGlideTakeover() async {
+        let probe = FakeProbe(cursor: .zero)
+        let poster = RecordingPoster(probe: probe)
+        var press = PressJudgement(judged: nil, approved: false, pid: nil)
+        press.fastGlide = true
+        poster.afterPost = { event in
+            if case .mouseMove = event { probe.escape = true }
+        }
+        let result = await InputActuator(poster: poster, probe: probe).perform(
+            ExecuteStepPayload(planID: "p", stepID: "s", action: .click, x: 600, y: 0), press: press)
+        #expect(result == .aborted(.escape))
+        #expect(poster.events.count == 1)
+    }
+
     @Test("double click posts click states 1 and 2; right click uses the right button")
     func clicks() async {
         let probe = FakeProbe(cursor: CGPoint(x: 5, y: 5))

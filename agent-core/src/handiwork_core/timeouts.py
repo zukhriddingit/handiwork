@@ -9,6 +9,8 @@ class Timeouts:
     cloud: float = 15
     step_ack: float = 5
     confirm: float = 30
+    # A save panel can take several seconds to become readable after the click ACK.
+    observation: float = 10
 
     @classmethod
     def from_env(cls):

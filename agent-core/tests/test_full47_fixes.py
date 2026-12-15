@@ -636,7 +636,7 @@ def test_with_no_parent_links_a_refusal_must_be_plain_too():
     def button(idx, title, x):
         return {"idx": idx, "role": "AXButton", "title": title, "frame": {"x": x, "y": 0, "w": 90, "h": 20}}
 
-    tree = [button(0, "Accept all cookies", 0), button(1, "Decline invitation", 100)]
+    tree = [{"role": "AXWindow"}, button(0, "Accept all cookies", 0), button(1, "Decline invitation", 100)]
     look = {"bundle_id": "x", "window_title": "w", "window_frame": {"x": 0, "y": 0, "w": 400, "h": 300},
             "ax_tree_json": {"nodes": tree}}
     assert least_sharing(click(look, "Accept all cookies"), look)["label"] == "Accept all cookies"
@@ -1981,17 +1981,20 @@ async def test_a_picture_of_another_window_is_never_paired_with_this_tree():
     image = {k: v for k, v in look.items() if k != "ax_tree_json"} | {"window_b64": "x"}
     step = {"step_id": "s1", "action": "click", "label": "Go", "visual_anchor_phash": "0" * 16,
             "relative_window_xy": [0.5, 0.5]}
-    for number, merged in ((2, False), (1, True)):
+    for number in (2, 1):
         run = SimpleNamespace(obs=look, fresh=True, options={"selector_signals": ["phash"]})
         run.session = SimpleNamespace(observe=AsyncMock(return_value=dict(image, window_number=number)))
-        run.refresh, run.settle_tree = AsyncMock(), AsyncMock(return_value=False)
-        run.observe = Mock(side_effect=lambda obs, run=run: setattr(run, "obs", obs))
+        def combined(include, run=run, number=number):
+            assert include == ["ax_tree", "window"]
+            run.obs = dict(image, window_number=number, ax_tree_json={"nodes": [{"role": "AXWindow"}]})
+
+        run.refresh, run.settle_tree = AsyncMock(side_effect=combined), AsyncMock(return_value=False)
+        run.observe = Mock()
         replay = SkillExecutor(run, {}, {}, "order")
         replay.target = lambda step, allowed: "target"
         assert await replay.resolve_live(step, ["phash"]) == "target"
-        seen = run.observe.call_args.args[0]
-        assert (seen.get("ax_tree_json") is look["ax_tree_json"]) is merged
-        assert (run.refresh.await_count == 0) is merged
+        assert run.obs["ax_tree_json"] is not look["ax_tree_json"]
+        assert run.refresh.await_count == (1 if number == 1 else 2)
 
 
 @pytest.mark.asyncio
@@ -2299,6 +2302,7 @@ def test_requests_not_topics_or_messages():
                                             value="Jane would like to send you a message"),
                                        node(1, "AXButton", (10, 100, 100, 30), None, title="Accept"),
                                        node(2, "AXButton", (120, 100, 100, 30), None, title="Block")]}}
+    flat["ax_tree_json"]["nodes"].append({"role": "AXWindow"})
     assert least_sharing(click(flat, "Accept"), flat)["label"] == "Accept"
     camera = page("Allow on every visit", "Allow this time", "Don't allow", footer=False,
                   banner_text="example.com wants to use your camera")

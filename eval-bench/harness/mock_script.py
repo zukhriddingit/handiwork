@@ -20,11 +20,18 @@ def task_entry(spec: dict) -> dict:
     by_id = {e["id"]: e for e in spec["elements"]}
     steps = []
     for s in task_steps(spec):
-        if s["action"] == "click":
+        if s["action"] == "drag":
+            drag = {"action": "drag", "label": s["label"]}
+            for field in ("target", "to_target"):
+                el = by_id[s[field]]
+                drag[field] = dict(identifier=el["id"], title=el["label"], role=ROLE_BY_KIND[el["kind"]])
+            steps.append(drag)
+        elif s["action"] in ("click", "hover"):
             el = by_id[s["target"]]
             steps.append(
                 {
-                    "action": "click",
+                    "action": s["action"],
+                    **({"duration_ms": s["duration_ms"]} if "duration_ms" in s else {}),
                     "target": {
                         "identifier": el["id"],
                         "title": el["label"],

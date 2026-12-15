@@ -26,6 +26,7 @@ enum CLI {
         let recordHotkey: String
         let doubleTapOption: Bool
         let pid: Int32
+        let actions = ActionType.allCases
 
         enum CodingKeys: String, CodingKey {
             case daemonVersion = "daemon_version"
@@ -36,7 +37,7 @@ enum CLI {
             case promptHotkey = "prompt_hotkey"
             case recordHotkey = "record_hotkey"
             case doubleTapOption = "double_tap_option"
-            case pid
+            case pid, actions
         }
     }
 

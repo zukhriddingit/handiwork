@@ -43,23 +43,26 @@ struct Review35Tests {
         #expect(!HotkeyTarget.allows(anchor: approval, current: focus(window: "new"), afterCompletedStep: false))
         #expect(HotkeyTarget.allows(anchor: approval, current: focus(window: "new"), afterCompletedStep: true))
         #expect(!HotkeyTarget.allows(anchor: approval, current: focus(pid: 2), afterCompletedStep: true))
-        // Unreadable focus is not evidence of a change.
+        // An anchored shortcut requires readable focus.
         #expect(HotkeyTarget.allows(anchor: nil, current: focus(pid: 2), afterCompletedStep: false))
-        #expect(HotkeyTarget.allows(anchor: approval, current: nil, afterCompletedStep: false))
+        #expect(!HotkeyTarget.allows(anchor: approval, current: nil, afterCompletedStep: false))
     }
 
     @Test("finding 9: File > New then Cmd+S in the new window still runs")
-    func clickThenShortcutInANewWindow() async {
+    func clickThenShortcutInANewWindow() async throws {
         let plan = #"{"id":"prev-n","ts":1,"type":"flight_path_preview","payload":{"plan_id":"n1","source":"compiled_skill","estimated_ms":400,"auto_confirm":false,"steps":[{"step_id":"s1","index":1,"x":428,"y":318,"bbox":null,"action":"click","label":"New Document","risk_level":"safe"},{"step_id":"s2","index":2,"x":null,"y":null,"bbox":null,"action":"hotkey","label":"Save","risk_level":"safe","key":"s","modifiers":["cmd"]}]}}"#
         let h = Harness()
         h.probe.simulatedFocus = focus()
-        h.deliver(plan)
+        h.deliver(#"{"id":"look","ts":1,"type":"observe_request","payload":{"include":["ax_tree"]}}"#)
+        try #require(await h.waitUntil { h.latestID != nil })
+        let id = try #require(h.latestID)
+        h.deliver(plan, observationID: id)
         h.pressSpace()
         let probe = h.probe
         let newWindow = focus(window: "Untitled")
         h.actuator.onPerform = { step in if step.stepID == "s1" { probe.simulatedFocus = newWindow } }
-        h.deliver(stepJSON(plan: "n1", step: "s1"))
-        h.deliver(stepJSON(id: "e2", plan: "n1", step: "s2", action: "hotkey", extra: #","key":"s","modifiers":["cmd"]"#))
+        h.deliver(stepJSON(plan: "n1", step: "s1"), observationID: id)
+        h.deliver(stepJSON(id: "e2", plan: "n1", step: "s2", action: "hotkey", extra: #","key":"s","modifiers":["cmd"]"#), observationID: id)
         #expect(await h.waitUntil { h.sink.results.count == 2 })
         #expect(h.sink.results.map(\.ok) == [true, true])
     }

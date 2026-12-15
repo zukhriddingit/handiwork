@@ -64,6 +64,51 @@ def check_core_model(expected):
         )
 
 
+def prepare_guest_chrome(guest):
+    """Run only via the new clone's exec channel, before launching the benchmark."""
+    def query(*args):
+        try:
+            result = guest(*args, check=False, timeout=5, capture_output=True)
+        except subprocess.TimeoutExpired:
+            print(f"Guest Chrome setup timed out running {args[0]}", flush=True)
+            return None
+        if result.returncode:
+            return None
+        return result.stdout.decode(errors="replace").strip()
+
+    uid = query("id", "-u")
+    if uid and uid.isdecimal() and uid != "0":
+        agents = query(
+            "sh", "-c",
+            'for dir in "$HOME/Library/LaunchAgents" /Library/LaunchAgents; do '
+            'for file in "$dir"/com.google.GoogleUpdater.*.plist "$dir"/com.google.keystone.*.plist; do '
+            '[ -f "$file" ] && printf "%s\\n" "$file"; done; done; exit 0',
+        )
+        for path in (agents or "").splitlines():
+            if query("launchctl", "bootout", f"gui/{uid}", path) is not None:
+                print(f"Guest unloaded {Path(path).name}", flush=True)
+        # Match executable names only. Never search full command lines or kill other users' jobs.
+        processes = query("ps", "-U", uid, "-o", "pid=,comm=")
+        for line in (processes or "").splitlines():
+            fields = line.split(maxsplit=1)
+            if len(fields) != 2 or not fields[0].isdecimal() or int(fields[0]) <= 1:
+                continue
+            name = Path(fields[1]).name
+            if name in {
+                "GoogleUpdater", "GoogleSoftwareUpdate", "GoogleSoftwareUpdateAgent",
+                "GoogleSoftwareUpdateDaemon", "KeystoneAgent", "KeystoneDaemon",
+            } and query("kill", "-TERM", fields[0]) is not None:
+                print(f"Guest stopped {name} (pid {fields[0]})", flush=True)
+    else:
+        print("Guest updater cleanup skipped because no GUI user was found", flush=True)
+
+    version = query(
+        "/usr/libexec/PlistBuddy", "-c", "Print :CFBundleShortVersionString",
+        "/Applications/Google Chrome.app/Contents/Info.plist",
+    )
+    return version if version and re.fullmatch(r"\d+(?:\.\d+)+", version) else None
+
+
 def start_recording(guest, guest_results):
     """Record the guest's screen with screencapture until stop_recording.
 
@@ -111,7 +156,7 @@ def stop_recording(guest, guest_results):
     )
 
 
-def stage_repo(dest):
+def stage_repo(dest, *, tasks=None, weekly_dir=None):
     # A mount of the actual checkout would expose .env even with a guest-side rsync exclusion.
     sources = ["eval-bench/" + name for name in ("runner.py", "pyproject.toml", "uv.lock", ".python-version")]
     sources.append("agent-core/src/handiwork_core/vlm/pricing.toml")
@@ -131,6 +176,21 @@ def stage_repo(dest):
         target = dest / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
+
+    selected = {name.strip() for name in (tasks or "").split(",")}
+    if selected & {"dense_shotcut_weekly_moved", "dense_shotcut_weekly_layout"}:
+        root = Path(
+            weekly_dir or os.environ.get("HANDIWORK_WEEKLY_DIR")
+            or REPO / "eval-bench/vm/weekly"
+        ).expanduser().resolve()
+        for index, filename in enumerate(("ember.mp4", "undertow.mp4", "iris.mp4"), 1):
+            for name in (filename, "weekly.mlt"):
+                source = root / str(index) / name
+                if source.resolve() != source or not source.is_file():
+                    raise ValueError(f"missing or linked weekly input: {source}")
+                target = dest / "eval-bench/weekly-inputs" / str(index) / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
 
 
 def recovery_steps(name, results, guest_results, record):
@@ -154,6 +214,9 @@ def main():
     parser.add_argument("base", help="prepared, logged-in Tahoe base clone")
     parser.add_argument("--run-name", default=f"handiwork-{uuid.uuid4().hex[:12]}")
     parser.add_argument("--tasks", help="comma-separated task IDs (default: all real tasks)")
+    parser.add_argument(
+        "--weekly-dir", type=Path, help="weekly inputs (default HANDIWORK_WEEKLY_DIR or eval-bench/vm/weekly)"
+    )
     parser.add_argument("--arms", default="a,b,c")
     parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--budget-usd", type=float, default=2)
@@ -216,13 +279,15 @@ def main():
         k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "USER", "LANG", "TART_HOME") if k in os.environ
     }
 
-    def tart(*argv, background=False, check=True, timeout=120, secret=None):
+    def tart(*argv, background=False, check=True, timeout=120, secret=None, capture_output=False):
         cmd = ["tart", *argv]
         print(shlex.join(cmd), flush=True)  # a secret goes on stdin and is never printed
         if background:
             return subprocess.Popen(cmd, env=env)
         stdin = {} if secret is None else {"input": (secret + "\n").encode()}
-        return subprocess.run(cmd, env=env, check=check, timeout=timeout, **stdin)
+        return subprocess.run(
+            cmd, env=env, check=check, timeout=timeout, capture_output=capture_output, **stdin
+        )
 
     def guest(*argv, **options):
         return tart("exec", name, *argv, **options)
@@ -233,7 +298,7 @@ def main():
         return tart("exec", "-i", name, "/bin/sh", "-c", wrapped, *argv, secret=secret, **options)
 
     with tempfile.TemporaryDirectory(prefix="handiwork-vm-share-") as temp:
-        stage_repo(Path(temp))
+        stage_repo(Path(temp), tasks=args.tasks, weekly_dir=args.weekly_dir)
         if args.record:
             shutil.copyfile(Path(__file__).with_name(CLEAR_NOTES), Path(temp) / CLEAR_NOTES)
         if results.exists():
@@ -261,6 +326,7 @@ def main():
                 time.sleep(2)
             else:
                 raise RuntimeError("guest agent did not become ready within 180 seconds")
+            chrome_version = prepare_guest_chrome(guest)
             if args.expect_model != "any":
                 check_core_model(args.expect_model)
 
@@ -300,6 +366,7 @@ def main():
             cmd = [
                 "env",
                 f"HANDIWORK_VM_RUN_NAME={name}",
+                *([f"HANDIWORK_VM_CHROME_VERSION={chrome_version}"] if chrome_version else []),
                 "/opt/homebrew/bin/uv",
                 "run",
                 "--frozen",

@@ -42,3 +42,34 @@ Sandbox grading checks the submitted artifact and the final snapshot, and requir
 `--record` records the guest's screen for the whole session to `screen.mov` in the results directory, with the guest time it started in `record_start.txt`. It first closes the notification alerts a fresh clone shows after login. `--drift-types` limits run 3 to the listed drift types, for example `combined`.
 
 While recording, the guest closes new notification alerts every ten seconds. The loop stops with the recording. Repeat `--daemon-env NAME=MS` to adjust `HANDIWORK_GLIDE_MS`, `HANDIWORK_AUTOCONFIRM_MS` or `HANDIWORK_SETTLE_MS` for a recording.
+
+## Weekly Shotcut edit (explicit VM task)
+
+For a separate demo session, add `--tasks dense_shotcut_weekly_moved --arms c --drift-types moved`
+to the host driver command above. Only an explicit task ID selects this workflow. The default
+suite and category selections omit it. Use a base with Shotcut and its bundled FFmpeg tools.
+
+The [weekly inputs](weekly/) in this checkout contain three synthetic, silent, eight-second
+clips and three starter projects. Each starter has one Playlist item and an empty video track.
+Override the input root with `--weekly-dir DIR` or `HANDIWORK_WEEKLY_DIR` (CLI wins).
+Only `1/ember.mp4`, `2/undertow.mp4`, `3/iris.mp4` and the `weekly.mlt` beside each are
+copied to the guest. Each starter must match the qualified source-only project for that basename.
+The guest works in a fresh `tmp/weekly` and opens the project as Shotcut's launch argument.
+
+Arm C learns EMBER, repeats with UNDERTOW, then edits IRIS with the window moved. A successful
+moved run gets an IRIS verification replay within budget, even with zero heals. All four use
+the same task and skill lineage. Only actual repairs contribute to heal checks. Layout drift
+remains unqualified. Its setup requires a reviewed, dock-only `~/handiwork/weekly-layouts/Effects.plist`
+on the guest. There is no layout task in the suite.
+
+The [weekly task](../tasks/dense_shotcut_weekly_moved.yaml) allows up to 70 steps and a
+1,200-second request timeout. Other tasks default to 180 seconds. After the request,
+the harness independently waits up to 90 seconds for Shotcut's export job to finish.
+
+Check the trace for the expected filename and unchanged source, 1280×720 H.264 at 30 fps,
+5.93–6.07 seconds, 178–182 frames, at most one frame of start offset and a smooth 1.5 ± 0.2
+second fade to black. The upper two thirds are compared with the source. The lower-third
+check counts white glyphs at frame 45. **Review spelling manually** in
+`traces/<session>/<run_id>-title.png` because equal-length words can pass. Check the recording
+for the Playlist drop, trim, fade handle, Text: Simple placement and Default preset. The offline
+simulator exercises parameterized text controls and moved drift only.

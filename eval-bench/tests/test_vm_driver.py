@@ -1,5 +1,6 @@
 """Exercise the host driver against an executable fake Tart; no VM or sockets."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -7,7 +8,20 @@ import sys
 
 import pytest
 
+from harness.weekly import PROJECTS
 from vm import run_in_vm as driver
+
+
+def test_weekly_run_stages_qualified_inputs_from_the_checkout(tmp_path, monkeypatch):
+    monkeypatch.delenv("HANDIWORK_WEEKLY_DIR", raising=False)
+    driver.stage_repo(tmp_path, tasks="dense_shotcut_weekly_moved")
+    root = tmp_path / "eval-bench/weekly-inputs"
+    for week, (clip, digest) in enumerate(PROJECTS.items(), 1):
+        folder = root / str(week)
+        assert {file.name for file in folder.iterdir()} == {clip, "weekly.mlt"}
+        assert hashlib.sha256((folder / "weekly.mlt").read_bytes()).hexdigest() == digest
+        assert (folder / clip).read_bytes()[4:8] == b"ftyp"
+
 
 # The fake uses its own directory for state so it needs no environment variables.
 FAKE = """#!/usr/bin/env python3
@@ -52,6 +66,57 @@ elif op == "exec" and args[-1].endswith("My Shared Files/results/"):
 
 
 TOKEN = "never-print-this-api-token"
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_prepare_chrome_uses_only_guest_user_agents_and_processes(installed, capsys):
+    calls = []
+    paths = [
+        "/Users/admin/Library/LaunchAgents/com.google.GoogleUpdater.wake.plist",
+        "/Library/LaunchAgents/com.google.keystone.agent.plist",
+    ]
+
+    def guest(*args, **options):
+        assert options == dict(timeout=5, check=False, capture_output=True)
+        calls.append(args)
+        out = ""
+        if args[0] == "id":
+            out = "501"
+        elif args[0] == "sh":
+            assert '"$HOME/Library/LaunchAgents" /Library/LaunchAgents' in args[2]
+            assert "com.google.GoogleUpdater.*.plist" in args[2] and "com.google.keystone.*.plist" in args[2]
+            out = "\n".join(paths) if installed else ""
+        elif args[0] == "ps":
+            assert args[1:] == ("-U", "501", "-o", "pid=,comm=")
+            out = "900 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n901 GoogleUpdaterHelper"
+            if installed:
+                out += "\n 123 /Library/Application Support/Google/GoogleUpdater"
+                out += "\n456 GoogleSoftwareUpdateAgent"
+        elif args[0] == "/usr/libexec/PlistBuddy":
+            assert args[2:] == (
+                "Print :CFBundleShortVersionString", "/Applications/Google Chrome.app/Contents/Info.plist",
+            )
+            out = "141.0.1234.56"
+        return subprocess.CompletedProcess(args, 0, stdout=out.encode())
+
+    assert driver.prepare_guest_chrome(guest) == "141.0.1234.56"
+    changes = [cmd for cmd in calls if cmd[0] in ("launchctl", "kill")]
+    expected = [("launchctl", "bootout", "gui/501", path) for path in paths]
+    expected.extend([("kill", "-TERM", "123"), ("kill", "-TERM", "456")])
+    assert changes == (expected if installed else [])
+    if installed:
+        output = capsys.readouterr().out
+        assert "Guest unloaded com.google.keystone.agent.plist" in output and "pid 123" in output
+
+
+def test_guest_updater_timeout_and_missing_chrome_are_nonfatal():
+    def guest(*args, **options):
+        if args[0] == "id":
+            raise subprocess.TimeoutExpired(args, options["timeout"])
+        assert args[0] == "/usr/libexec/PlistBuddy"
+        return subprocess.CompletedProcess(args, 1)
+
+    assert driver.prepare_guest_chrome(guest) is None
 
 
 @pytest.mark.parametrize("case", ["success", "runner_failure", "clone_collision"])
@@ -102,6 +167,7 @@ def test_fake_tart_lifecycle(tmp_path, monkeypatch, case, capsys):
     assert ["exec", "trial1", "true"] in commands
     assert ["exec", "trial1", "rsync", "-a", driver.SHARE + "/", driver.GUEST + "/"] in commands
     benchmark = next(c for c in commands if "runner.py" in c)
+    assert commands.index(["exec", "trial1", "id", "-u"]) < commands.index(benchmark)
     assert benchmark[:4] == ["exec", "-i", "trial1", "/bin/sh"] and benchmark[6] == "runner"
     assert 'export HANDIWORK_API_TOKEN; exec "$@"' in benchmark[5]
     stdin = dict(json.loads(line) for line in (tmp_path / "stdin").read_text().splitlines())

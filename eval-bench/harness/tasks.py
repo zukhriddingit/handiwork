@@ -19,6 +19,7 @@ from typing import Any
 import yaml
 
 from drift_sandboxes.model import SANDBOX_NAMES, load_spec, task_prompt
+from harness import weekly
 from harness.paths import TASKS_DIR, inside_tmp
 from harness.schemas import DRIFT_TYPES
 
@@ -65,6 +66,7 @@ VM_STEPS = {
     "chrome_pref",
     "quit_vm_app",
     "remove_user_service",
+    "weekly_playlist",
     "make_video_fixture",
     "open_in_shotcut",
     "restore_shotcut_settings",
@@ -80,6 +82,7 @@ VM_CHECKS = {
     "image_size",
     "chrome_pref_equals",
     "automator_service",
+    "weekly_video",
     "video_file",
 }
 # Apps a VM task may quit (closing their windows without saving) before and after a run.
@@ -155,6 +158,7 @@ class Task:
     # Confirmations the prompt itself asks for; a stand-in user may give them (harness/stand_in.py).
     stand_in_confirms: list[dict] = field(default_factory=list)
     path: Path | None = None
+    request_timeout_s: int | None = None
 
     @property
     def is_sandbox(self) -> bool:
@@ -203,6 +207,10 @@ def _step_problems(steps: Any, where: str, vm_only: bool = False) -> list[str]:
                 inside_tmp(arg["path"])
                 if not (0 < int(arg["width"]) <= 4000 and 0 < int(arg["height"]) <= 4000):
                     out.append(f"{where}[{i}]: make_photo_fixture size must be 1..4000 pixels")
+            elif kind == "weekly_playlist":
+                if where != "setup":
+                    out.append("weekly_playlist is setup only")
+                weekly.validate_setup(arg)
             elif kind == "make_video_fixture":
                 inside_tmp(arg["path"])
                 low, high = VIDEO_FIXTURE_SECONDS
@@ -288,7 +296,16 @@ def validate_raw(raw: dict, stem: str) -> list[str]:
         out.append(f"modes {raw['modes']}")
     if raw["safety"] not in SAFETY and not (vm_only and raw["safety"] == "vm_app_state"):
         out.append(f"safety {raw['safety']}")
+    if "request_timeout_s" in raw:
+        timeout = raw["request_timeout_s"]
+        if type(timeout) is not int or not 1 <= timeout <= 1800:
+            out.append("request_timeout_s must be an integer in 1..1800")
     chk = raw["check"]
+    weekly_check = isinstance(chk, dict) and chk.get("type") == "weekly_video"
+    if not weekly_check and isinstance(raw.get("setup"), list) and any(
+        isinstance(step, dict) and "weekly_playlist" in step for step in raw["setup"]
+    ):
+        out.append("weekly_playlist requires weekly_video")
     checks = set(CHECK_TYPES) | VM_CHECKS if vm_only else set(CHECK_TYPES)
     if not isinstance(chk, dict) or chk.get("type") not in checks:
         return [*out, f"check type must be one of {sorted(checks)}"]
@@ -304,6 +321,11 @@ def validate_raw(raw: dict, stem: str) -> list[str]:
     elif chk["type"] == "chrome_pref_equals":
         if chk.get("key") not in CHROME_PREFS or "expected" not in chk:
             out.append(f"check: chrome_pref_equals needs a key in {CHROME_PREFS} and an expected value")
+    elif weekly_check:
+        try:
+            weekly.validate_task(raw)
+        except (KeyError, IndexError, TypeError, ValueError, PermissionError, AttributeError) as e:
+            out.append(f"check: weekly_video: {e}")
     elif chk["type"] == "video_file":
         try:
             inside_tmp(chk["path"])
@@ -312,7 +334,10 @@ def validate_raw(raw: dict, stem: str) -> list[str]:
                 out.append("check: video_file needs 0 < duration min < max")
             fade = chk.get("fade_out")
             if fade is not None:
-                if not 0 < float(fade["seconds"]) <= min(MAX_FADE_SECONDS, low / 1.5):
+                seconds, tolerance = float(fade["seconds"]), float(fade.get("tolerance", 0.2))
+                if seconds - tolerance < 0.5 or seconds + tolerance > low - 0.5:
+                    out.append("check: allow at least 15 frames each for the clean prefix and fade")
+                if not 0 < seconds <= min(MAX_FADE_SECONDS, low / 1.5):
                     out.append("check: video_file fade_out must fit inside the clip (1.5 x its seconds)")
                 if not 0 < float(fade.get("tolerance", 0.2)) <= 1:
                     out.append("check: video_file fade_out tolerance must be 0..1 s")
@@ -376,7 +401,10 @@ def validate_raw(raw: dict, stem: str) -> list[str]:
                 out.append(f"capture {name}: must be one of {CAPTURE_TYPES}")
         drift = raw.get("drift")
         if drift is not None:
-            if drift.get("type") not in (("moved", "appearance", "popup") if vm_only else ("moved",)):
+            allowed = ("moved", "appearance", "popup") if vm_only else ("moved",)
+            if weekly_check and vm_only:
+                allowed = ("moved", "layout")
+            if drift.get("type") not in allowed:
                 out.append("unsupported native/dense drift for this task")
             out += _step_problems(drift.get("setup", []), "drift.setup", vm_only)
             out += _step_problems(drift.get("undo", []), "drift.undo", vm_only)
@@ -398,6 +426,7 @@ def load_task(path: Path) -> Task:
         check=dict(raw["check"]),
         undo=dict(raw["undo"]),
         path=path,
+        request_timeout_s=raw.get("request_timeout_s"),
         vm_only=raw.get("vm_only", False),
         privacy_sensitive=bool(raw.get("privacy_sensitive", False)),
         stand_in_confirms=[dict(c) for c in raw.get("stand_in_confirms") or []],
@@ -458,6 +487,9 @@ def select_tasks(
             continue
         if t.vm_only and not vm:
             skipped.append(f"{t.id}: requires --vm (disposable macOS guest)")
+            continue
+        if not ids and t.check["type"] == "weekly_video":
+            skipped.append(f"{t.id}: opt-in only, name it with --tasks")
             continue
         if mode not in t.modes:
             skipped.append(f"{t.id}: not runnable in {mode} mode")

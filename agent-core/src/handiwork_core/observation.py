@@ -11,6 +11,7 @@ from handiwork_core.grounding.hybrid_grounder import (
     CONTROL_ROLES,
     INTERACTIVE,
     TEXT_EDITORS,
+    complete_tree,
     nodes,
     out_of_view,
 )
@@ -35,7 +36,7 @@ def native_window(obs):
     (whose page can be missing from the tree for a few seconds)."""
     if obs.get("bundle_id") in WEB_APPS | {"com.apple.Safari"}:
         return False
-    return not any(n.get("role") == "AXWebArea" for n in nodes(obs))
+    return complete_tree(obs) and not any(n.get("role") == "AXWebArea" for n in nodes(obs))
 
 
 def named(node):
@@ -53,8 +54,8 @@ def normalized(obs):
 
 def sparse(obs):
     elements = nodes(obs)
-    if not elements:
-        return bool(obs.get("window_frame"))
+    if not complete_tree(obs):
+        return obs.get("ax_tree_json") is not None or bool(obs.get("window_frame"))
     # The daemon emits DFS preorder. Use parent indices when available and depth otherwise.
     web_nodes = set()
     web_depth = None

@@ -71,7 +71,7 @@ public enum FlightPathLayout {
             // area), else the box center.
             let target = s.targetPoint?.cgPoint
             guard let global = target ?? last else { continue }
-            last = global
+            last = s.dropPoint ?? global
             out.append(Marker(
                 stepID: s.stepID, index: s.index,
                 point: mapper.localPoint(global, inScreenAt: screenIndex),
@@ -234,7 +234,7 @@ public enum GhostGuideAdvance {
             return step.advanceOnClick ? .click(inside: GhostGuideHit.isInside(location, step.bbox)) : .none
         case .keyDown, .scroll:
             return !step.advanceOnClick && !inputReported ? .input : .none
-        case .flagsChanged:
+        case .flagsChanged, .leftDragged, .leftUp:
             return .none
         }
     }

@@ -238,6 +238,29 @@ async def test_click_on_popup_backdrop_does_nothing():
     assert d.model.state["panel_open"] is True
 
 
+@pytest.mark.parametrize("drift", ["none", "moved", "renamed_id"])
+async def test_drag_needs_both_endpoints_and_matching_approval(drift):
+    d, view = await _daemon("board", drift)
+    x, y = _global_center(d, _el(view, "rough-cut")["frame"])
+    tx, ty = _global_center(d, _el(view, "review")["frame"])
+    coords = dict(x=x, y=y, to_x=tx, to_y=ty, duration_ms=600, hold_ms=80, modifiers=["alt"])
+    step = dict(step_id="s1", index=1, action="drag", risk_level="safe", label="Move card", **coords)
+    plan = dict(plan_id="p1", source="compiled_skill", auto_confirm=True, steps=[step])
+    await d.handle(envelope("flight_path_preview", plan))
+    changed = await _step(d, "drag", previewed=False, **(coords | {"to_x": tx + 1}))
+    assert changed["error_code"] == "BAD_REQUEST"
+    await _approve(d)
+    invalid = await _step(d, "drag", **(coords | {"duration_ms": 3001}))
+    assert invalid["error_code"] == "BAD_REQUEST"
+    forged = await _step(d, "drag", risk_level="destructive", confirmed=True, **coords)
+    assert forged["error_code"] == "DESTRUCTIVE_NOT_CONFIRMED"
+    assert (await _step(d, "drag", **(coords | {"to_x": x, "to_y": y})))["ok"]
+    assert d.model.state["column"] == "Editing"
+    await d.handle(envelope("flight_path_preview", plan))
+    assert (await _step(d, "drag", previewed=False, **coords))["ok"]
+    assert d.model.state["column"] == "Review" and d.cursor == {"x": tx, "y": ty}
+
+
 async def test_double_click_toggles_twice_and_right_click_is_inert():
     d, view = await _daemon("settings")
     await _approve(d)
@@ -353,3 +376,13 @@ async def test_clear_overlay_ends_the_plan():
     assert res == {**res, "ok": False, "error_code": "USER_ABORT"}  # refused, like the daemon
     assert d.model.state["panel_open"] is False
     assert any("after the plan ended" in v for v in d.violations)
+
+
+async def test_hover_moves_cursor_without_activating_control():
+    d, view = await _daemon("settings")
+    await _approve(d)
+    x, y = _global_center(d, _el(view, "chk-sms")["frame"])
+    result = await _step(d, "hover", x=x, y=y, duration_ms=300)
+    assert result["ok"] and d.cursor == {"x": x, "y": y}
+    assert d.model.state["sms_notifications"] is False
+    assert (await _step(d, "hover", x=x, y=y, duration_ms=2001))["error_code"] == "BAD_REQUEST"

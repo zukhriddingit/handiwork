@@ -64,6 +64,10 @@ class Provider(ABC):
             async with asyncio.timeout(self.timeout):
                 raw = await self.complete(request, model, usage)
             data = json.loads(raw)
+            # Older local providers omit newly added nullable fields.
+            if request.schema is ACTION and isinstance(data, dict):
+                for key in ("to_ax_id", "to_x", "to_y", "duration_ms", "hold_ms"):
+                    data.setdefault(key, None)
             if not Draft202012Validator(request.schema).is_valid(data):
                 raise CoreError("INVALID_MODEL_OUTPUT")
             # "Not done, no action" is a valid answer (the screen is still changing); callers

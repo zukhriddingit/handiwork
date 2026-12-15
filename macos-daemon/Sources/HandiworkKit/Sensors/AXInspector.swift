@@ -103,17 +103,28 @@ struct LiveAXElement: PageTreeElement {
     ]
 
     /// The attributes in one call; nil for each one the element does not have.
-    private func read(_ attributes: [String]) -> [CFTypeRef?] {
+    private func read(_ attributes: [String]) -> [CFTypeRef?]? {
         var raw: CFArray?
-        let err = AXUIElementCopyMultipleAttributeValues(ref, attributes as CFArray, [], &raw)
         var values: [CFTypeRef?] = Array(repeating: nil, count: attributes.count)
+        guard AXWalkBudget.prepare(ref) else { return values }
+        let err = AXWalkBudget.checked(AXUIElementCopyMultipleAttributeValues(ref, attributes as CFArray, [], &raw))
+        if err == .invalidUIElement { return nil }
+        AXWalkBudget.structural(err, required: true)
         if err == .success, let arr = raw as? [CFTypeRef] {
+            if arr.count != values.count { AXWalkBudget.structural(.failure) }
             for (i, v) in arr.prefix(values.count).enumerated() {
                 // Missing attributes come back as an AXValue of type .axError.
-                if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError { continue }
+                if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError {
+                    var error = AXError.failure
+                    AXValueGetValue(v as! AXValue, .axError, &error)
+                    if error == .invalidUIElement { return nil }
+                    AXWalkBudget.structural(error, required: attributes[i] == kAXRoleAttribute)
+                    continue
+                }
                 values[i] = v
             }
         }
+        if AXValueText.string(values[0])?.isEmpty != false { AXWalkBudget.structural(.failure) }
         return values
     }
 
@@ -126,7 +137,7 @@ struct LiveAXElement: PageTreeElement {
     /// role, subrole, title, description and frame. A typing step's `field` is compared with it
     /// before every chunk, so it reads no value (a long document is not copied each time).
     func identity() -> AXNode {
-        let values = read(Self.identityAttributes)
+        let values = read(Self.identityAttributes) ?? Array(repeating: nil, count: Self.identityAttributes.count)
         var frame: CGRect?
         if let pos = AXValueText.point(values[6]), let size = AXValueText.size(values[7]) {
             frame = CGRect(origin: pos, size: size)
@@ -138,8 +149,15 @@ struct LiveAXElement: PageTreeElement {
         ))
     }
 
+    // Groups and static text can expose AXPress on the web. Only omit
+    // redundant action queries on structural roles, never on those targets.
+    static let passive: Set<String> = [
+        "AXWindow", "AXScrollArea", "AXSplitGroup", "AXWebArea", "AXMenuBar", "AXToolbar",
+        "AXScrollBar", "AXOutline", "AXTable", "AXTabGroup", "AXSheet",
+    ]
+
     func snapshot() -> AXElementSnapshot {
-        let values = read(Self.attributes)
+        guard let values = read(Self.attributes) else { return AXElementSnapshot(role: nil, hidden: true) }
         func str(_ i: Int) -> String? { AXValueText.string(values[i]) }
         func bool(_ i: Int) -> Bool? { AXValueText.bool(values[i]) }
         var frame: CGRect?
@@ -148,8 +166,11 @@ struct LiveAXElement: PageTreeElement {
         }
         var actions: CFArray?
         var actionList: [String]?
-        if AXUIElementCopyActionNames(ref, &actions) == .success, let a = actions as? [String] {
-            actionList = a
+        if (AXWalkBudget.current == nil || !Self.passive.contains(str(0) ?? "")), AXWalkBudget.prepare(ref) {
+            let status = AXWalkBudget.checked(AXUIElementCopyActionNames(ref, &actions))
+            AXWalkBudget.structural(status)
+            if status == .invalidUIElement { return AXElementSnapshot(role: nil, hidden: true) }
+            if status == .success { actionList = actions as? [String] }
         }
         // One more read, only for the focused text input (`AXNodeConversion.selectionRoles`).
         var selectedText: String?
@@ -165,7 +186,8 @@ struct LiveAXElement: PageTreeElement {
     }
 
     func originSnapshot() -> AXElementSnapshot {
-        let v = read([kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXHiddenAttribute])
+        guard let v = read([kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXHiddenAttribute])
+        else { return AXElementSnapshot(role: nil, hidden: true) }
         let frame = AXValueText.point(v[1]).flatMap { p in AXValueText.size(v[2]).map { CGRect(origin: p, size: $0) } }
         return AXElementSnapshot(role: AXValueText.string(v[0]), frame: frame, hidden: AXValueText.bool(v[3]))
     }
@@ -177,8 +199,15 @@ struct LiveAXElement: PageTreeElement {
 
     func children(limit: Int) -> [Self] {
         var values: CFArray?
-        guard AXUIElementCopyAttributeValues(ref, kAXChildrenAttribute as CFString, 0, limit, &values) == .success,
-              let elements = values as? [AXUIElement] else { return [] }
+        guard AXWalkBudget.prepare(ref) else { return [] }
+        let status = AXWalkBudget.checked(AXUIElementCopyAttributeValues(
+            ref, kAXChildrenAttribute as CFString, 0, limit, &values))
+        AXWalkBudget.structural(status)
+        guard status == .success else { return [] }
+        guard let elements = values as? [AXUIElement] else {
+            AXWalkBudget.structural(.failure)
+            return []
+        }
         return elements.map(LiveAXElement.init)
     }
 
@@ -190,19 +219,40 @@ struct LiveAXElement: PageTreeElement {
 enum AXRead {
     static func value(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {
         var v: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, attr as CFString, &v) == .success else { return nil }
+        guard AXWalkBudget.prepare(el) else { return nil }
+        let status = AXWalkBudget.checked(AXUIElementCopyAttributeValue(el, attr as CFString, &v))
+        if [kAXChildrenAttribute, kAXRoleAttribute, kAXFocusedWindowAttribute, kAXMainWindowAttribute,
+            kAXWindowsAttribute, kAXMenuBarAttribute].contains(attr) {
+            AXWalkBudget.structural(status, required: attr == kAXRoleAttribute)
+            if status == .success && v == nil { AXWalkBudget.structural(.failure) }
+        }
+        guard status == .success else { return nil }
         return v
     }
 
     static func element(_ el: AXUIElement, _ attr: String) -> AXUIElement? {
-        guard let v = value(el, attr), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+        guard let v = value(el, attr) else { return nil }
+        guard CFGetTypeID(v) == AXUIElementGetTypeID() else {
+            AXWalkBudget.structural(.failure)
+            return nil
+        }
         return (v as! AXUIElement)
     }
 
     static func elements(_ el: AXUIElement, _ attr: String) -> [AXUIElement] {
-        guard let v = value(el, attr), CFGetTypeID(v) == CFArrayGetTypeID() else { return [] }
+        guard let v = value(el, attr) else { return [] }
+        guard CFGetTypeID(v) == CFArrayGetTypeID() else {
+            AXWalkBudget.structural(.failure)
+            return []
+        }
         let arr = v as! [CFTypeRef]
-        return arr.compactMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+        return arr.compactMap {
+            guard CFGetTypeID($0) == AXUIElementGetTypeID() else {
+                AXWalkBudget.structural(.failure)
+                return nil
+            }
+            return ($0 as! AXUIElement)
+        }
     }
 
     /// A text input's selection as `AXNodeConversion.selection` decides it; the range is read only
@@ -212,7 +262,8 @@ enum AXRead {
         // read (Codex: a failed read looked like no subrole, and a password field's selection
         // would have gone out as text).
         var subrole: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &subrole)
+        guard AXWalkBudget.prepare(el) else { return nil }
+        let status = AXWalkBudget.checked(AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &subrole))
         guard status == .success || status == .attributeUnsupported || status == .noValue,
               AXValueText.string(subrole) != "AXSecureTextField", !IsSecureEventInputEnabled() else { return nil }
         let text = AXValueText.string(value(el, kAXSelectedTextAttribute))
@@ -468,18 +519,21 @@ public actor AXInspector {
     }
 
     /// `ax_tree_json`: the focused window of `pid` and its menu bar (plus any open context menu).
-    /// The menu bar is walked first with up to half the node budget so a big window can never
-    /// crowd it out, then emitted after the window.
+    /// Walk the foreground window first so a slow menu cannot starve the main content.
     public func dumpFocusedWindowTree(pid: pid_t, bundleID: String, appName: String?, maxDepth: Int, maxNodes: Int, includeMenuBar: Bool = true, originOnly: Bool = false) async -> AXTree? {
         guard AXIsProcessTrusted() else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
+        guard AXWalkBudget.prepare(app) else {
+            return AXTree(bundleID: bundleID, appName: appName, pid: Int(pid), windowTitle: nil,
+                          windowFrame: nil, nodes: [], truncated: true)
+        }
         let enabled = enableWebAccessibility(app: app, pid: pid, bundleID: bundleID)
         let tree = await readSettledTree(app: app, pid: pid, bundleID: bundleID, appName: appName, maxDepth: maxDepth,
                                          maxNodes: maxNodes, includeMenuBar: includeMenuBar, originOnly: originOnly,
                                          justEnabled: enabled)
         let needsWake = originOnly ? tree.pageOrigin == nil && !tree.nodes.isEmpty : WebAccessibilityPolicy.lacksPageContent(tree)
-        guard !enabled, needsWake,
+        guard !AXWalkBudget.exhausted, !enabled, needsWake,
               enableWebAccessibility(app: app, pid: pid, bundleID: bundleID, rewake: true) else { return tree }
         return await readSettledTree(app: app, pid: pid, bundleID: bundleID, appName: appName, maxDepth: maxDepth,
                                      maxNodes: maxNodes, includeMenuBar: includeMenuBar, originOnly: originOnly,
@@ -498,29 +552,31 @@ public actor AXInspector {
         }
         var tree = read()
         var wait = WebAccessibilityPolicy.WakeWait(justEnabled: justEnabled, originOnly: originOnly)
-        while wait.wantsAnotherRead(after: tree) {
+        while !AXWalkBudget.exhausted, wait.wantsAnotherRead(after: tree) {
             do { try await Task.sleep(for: WebAccessibilityPolicy.WakeWait.delay) } catch { break }
+            if AXWalkBudget.exhausted { tree.truncated = true; break }
             tree = read()
         }
         return tree
     }
 
+    /// Online displays include sleeping and mirrored screens. If the list is unavailable
+    /// during either query, keep the tree until we know which frames are off-screen.
+    static func screenFrames(
+        onlineDisplays: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
+            = CGGetOnlineDisplayList
+    ) -> [CGRect] {
+        var count: UInt32 = 0
+        guard onlineDisplays(0, nil, &count) == .success, count > 0 else { return [.infinite] }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard onlineDisplays(count, &displays, &count) == .success, count > 0 else { return [.infinite] }
+        return displays.prefix(Int(count)).map { CGDisplayBounds($0) }
+    }
+
     private func readTree(app: AXUIElement, pid: pid_t, bundleID: String, appName: String?, maxDepth: Int,
                           maxNodes: Int, includeMenuBar: Bool, originOnly: Bool) -> AXTree {
-
+        let screens = Self.screenFrames()
         var menuPart = AXTreeBuilder.Result(nodes: [], truncated: false)
-        if includeMenuBar {
-            var roots: [(element: LiveAXElement, kind: AXTreeBuilder.RootKind)] = []
-            if let mb = AXRead.element(app, kAXMenuBarAttribute) { roots.append((LiveAXElement(ref: mb), .menuBar)) }
-            // An open context menu is a direct child of the application element.
-            for child in AXRead.elements(app, kAXChildrenAttribute) {
-                if let role = AXValueText.string(AXRead.value(child, kAXRoleAttribute)), role == kAXMenuRole as String {
-                    roots.append((LiveAXElement(ref: child), .menu))
-                }
-            }
-            menuPart = AXTreeBuilder.build(roots: roots, maxDepth: maxDepth, maxNodes: max(1, maxNodes / 2))
-        }
-
         let win = focusedWindow(of: app)
         var pageOrigin: String?
         var winPart = AXTreeBuilder.Result(nodes: [], truncated: false)
@@ -530,15 +586,32 @@ public actor AXInspector {
             let s = root.snapshot()
             info = WindowInfo(title: s.title, frame: s.frame.map { IPCRect($0) })
             (winPart, pageOrigin) = WindowPage.read(root, windowSnapshot: s, maxDepth: maxDepth,
-                                                    maxNodes: max(0, maxNodes - menuPart.nodes.count), originOnly: originOnly)
-            if !originOnly, let added = focusedInput(app: app, pid: pid, window: win, nodes: winPart.nodes) {
+                                                    maxNodes: maxNodes, originOnly: originOnly,
+                                                    screens: screens)
+            if !AXWalkBudget.exhausted, !originOnly, !winPart.nodes.isEmpty,
+               let added = focusedInput(app: app, pid: pid, window: win, nodes: winPart.nodes, screens: screens) {
                 winPart.nodes = added
             }
         }
-        let all = AXTreeBuilder.concatenate([winPart, menuPart])
+        if includeMenuBar {
+            var roots: [(element: LiveAXElement, kind: AXTreeBuilder.RootKind)] = []
+            if let mb = AXRead.element(app, kAXMenuBarAttribute) { roots.append((LiveAXElement(ref: mb), .menuBar)) }
+            // An open context menu is a direct child of the application element.
+            for child in AXRead.elements(app, kAXChildrenAttribute) {
+                if AXWalkBudget.exhausted { break }
+                if let role = AXValueText.string(AXRead.value(child, kAXRoleAttribute)), role == kAXMenuRole as String {
+                    roots.append((LiveAXElement(ref: child), .menu))
+                }
+            }
+            menuPart = AXTreeBuilder.build(roots: roots, maxDepth: maxDepth, maxNodes: max(1, maxNodes / 2),
+                                           screens: screens)
+        }
+
+        let all = Self.combine(window: winPart, menu: menuPart, maxNodes: maxNodes)
         var tree = AXTree(bundleID: bundleID, appName: appName, pid: Int(pid), windowTitle: info.title,
                           windowFrame: info.frame, nodes: all.nodes, truncated: all.truncated)
-        tree.pageOrigin = pageOrigin
+        if AXWalkBudget.incomplete || winPart.nodes.isEmpty { tree.truncated = true }
+        tree.pageOrigin = AXWalkBudget.exhausted ? nil : pageOrigin
         return tree
     }
 
@@ -546,30 +619,38 @@ public actor AXInspector {
     /// or nil when there is nothing to add. Nothing is read beyond the focused element unless the
     /// tree lacks a focused text input; the field must belong to the walked window (its AXWindow or
     /// parent chain, else the one window holding it, as the typing check finds Finder's).
-    private func focusedInput(app: AXUIElement, pid: pid_t, window win: AXUIElement, nodes: [AXNode]) -> [AXNode]? {
+    private func focusedInput(app: AXUIElement, pid: pid_t, window win: AXUIElement, nodes: [AXNode],
+                              screens: [CGRect]) -> [AXNode]? {
         // One read of the focused element's role on most looks (no text input has the focus).
         guard !nodes.contains(where: { AXNodeConversion.selectionRoles.contains($0.role) && $0.focused == true }),
               let field = AXRead.element(app, kAXFocusedUIElementAttribute), AXRead.pid(field) == pid,
               AXNodeConversion.selectionRoles.contains(AXValueText.string(AXRead.value(field, kAXRoleAttribute)) ?? "")
         else { return nil }
-        var snap = LiveAXElement(ref: field).snapshot()
-        guard AXNodeConversion.isKept(snap),
-              let owner = SystemInputProbe.windowAncestor(of: field) ?? SystemInputProbe.soleWindow(of: field, in: app),
+        guard let owner = SystemInputProbe.windowAncestor(of: field) ?? SystemInputProbe.soleWindow(of: field, in: app),
               CFEqual(owner, win) else { return nil }
+        // Follow parent references first, then snapshot from the outside in. A focused
+        // descendant must not bypass a panel that the main walk skipped.
+        var path: [LiveAXElement] = []
+        var current = AXRead.element(field, kAXParentAttribute)
+        for _ in 0..<12 {
+            guard let c = current, !CFEqual(c, win) else { break }
+            path.append(LiveAXElement(ref: c))
+            current = AXRead.element(c, kAXParentAttribute)
+        }
+        var ancestors: [AXNode] = []
+        for element in path.reversed() {
+            let s = element.snapshot()
+            if AXNodeConversion.skipsSubtree(s, screens: screens) { return nil }
+            if AXNodeConversion.isKept(s) { ancestors.append(AXNodeConversion.node(from: s)) }
+        }
+        var snap = LiveAXElement(ref: field).snapshot()
+        guard !AXNodeConversion.skipsSubtree(snap, screens: screens), AXNodeConversion.isKept(snap) else { return nil }
         // The app's focused element has the keys, whether or not it says AXFocused itself.
         if snap.focused != true {
             snap.focused = true
             snap.selectedText = AXRead.selection(field)
         }
-        var ancestors: [AXNode] = []
-        var current = AXRead.element(field, kAXParentAttribute)
-        for _ in 0..<12 {
-            guard let c = current, !CFEqual(c, win) else { break }
-            let s = LiveAXElement(ref: c).snapshot()
-            if AXNodeConversion.isKept(s) { ancestors.append(AXNodeConversion.node(from: s)) }
-            current = AXRead.element(c, kAXParentAttribute)
-        }
-        return AXTreeBuilder.addingFocusedInput(AXNodeConversion.node(from: snap), ancestors: ancestors, to: nodes)
+        return AXTreeBuilder.addingFocusedInput(AXNodeConversion.node(from: snap), ancestors: ancestors.reversed(), to: nodes)
     }
 
     /// `post_ax_hash` over the focused window's tree (no menu bar).
@@ -577,9 +658,9 @@ public actor AXInspector {
         guard AXIsProcessTrusted() else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
-        guard let win = focusedWindow(of: app) else { return nil }
+        guard !Task.isCancelled, let win = focusedWindow(of: app), !Task.isCancelled else { return nil }
         let r = AXTreeBuilder.build(roots: [(LiveAXElement(ref: win), .window)], maxDepth: maxDepth, maxNodes: maxNodes,
-                                   maxVisits: maxNodes)
+                                   maxVisits: maxNodes, screens: Self.screenFrames())
         return AXTreeHasher.hash(r.nodes)
     }
 }
@@ -633,5 +714,20 @@ public enum WebAccessibilityPolicy {
     /// Chromium or Electron and is asked to enable its accessibility tree.
     public static func shouldEnable(bundleID: String) -> Bool {
         !bundleID.isEmpty && !bundleID.hasPrefix("com.apple.")
+    }
+}
+
+extension AXInspector {
+    static func combine(window: AXTreeBuilder.Result, menu menuPart: AXTreeBuilder.Result,
+                        maxNodes: Int) -> AXTreeBuilder.Result {
+        var winPart = window
+        // Preserve the menu allocation. The retained window prefix is
+        // still DFS ordered, including every retained node's ancestors.
+        let capacity = max(0, maxNodes - menuPart.nodes.count)
+        if winPart.nodes.count > capacity {
+            winPart.nodes.removeLast(winPart.nodes.count - capacity)
+            winPart.truncated = true
+        }
+        return AXTreeBuilder.concatenate([winPart, menuPart])
     }
 }

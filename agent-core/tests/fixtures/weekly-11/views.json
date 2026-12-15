@@ -1,0 +1,572 @@
+{
+  "views": {
+    "trim": [
+      {
+        "frame": {
+          "h": 680,
+          "w": 1024,
+          "x": 0,
+          "y": 30
+        },
+        "idx": 0,
+        "parent": -1,
+        "role": "AXWindow"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 27,
+          "w": 117,
+          "x": 407,
+          "y": 380
+        },
+        "idx": 62,
+        "parent": 0,
+        "role": "AXIncrementor",
+        "value": "180"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 21,
+          "w": 97,
+          "x": 410,
+          "y": 383
+        },
+        "idx": 63,
+        "parent": 62,
+        "role": "AXTextField",
+        "value": "00:00:06.000"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 168,
+          "y": 508
+        },
+        "idx": 111,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:00"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 294,
+          "y": 508
+        },
+        "idx": 112,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:04"
+      }
+    ],
+    "corner": [
+      {
+        "frame": {
+          "h": 680,
+          "w": 1024,
+          "x": 0,
+          "y": 30
+        },
+        "idx": 0,
+        "parent": -1,
+        "role": "AXWindow"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 27,
+          "w": 117,
+          "x": 407,
+          "y": 380
+        },
+        "idx": 62,
+        "parent": 0,
+        "role": "AXIncrementor",
+        "value": "0"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 21,
+          "w": 97,
+          "x": 410,
+          "y": 383
+        },
+        "idx": 63,
+        "parent": 62,
+        "role": "AXTextField",
+        "value": "00:00:00.000"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 168,
+          "y": 508
+        },
+        "idx": 111,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:00"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 294,
+          "y": 508
+        },
+        "idx": 112,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:04"
+      }
+    ],
+    "ring": [
+      {
+        "frame": {
+          "h": 680,
+          "w": 1024,
+          "x": 0,
+          "y": 30
+        },
+        "idx": 0,
+        "parent": -1,
+        "role": "AXWindow"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 27,
+          "w": 117,
+          "x": 407,
+          "y": 380
+        },
+        "idx": 62,
+        "parent": 0,
+        "role": "AXIncrementor",
+        "value": "0"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 21,
+          "w": 97,
+          "x": 410,
+          "y": 383
+        },
+        "idx": 63,
+        "parent": 62,
+        "role": "AXTextField",
+        "value": "00:00:00.000"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 168,
+          "y": 508
+        },
+        "idx": 111,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:00"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 294,
+          "y": 508
+        },
+        "idx": 112,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:04"
+      }
+    ],
+    "trimmed": [
+      {
+        "frame": {
+          "h": 680,
+          "w": 1024,
+          "x": 0,
+          "y": 30
+        },
+        "idx": 0,
+        "parent": -1,
+        "role": "AXWindow"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 27,
+          "w": 117,
+          "x": 407,
+          "y": 380
+        },
+        "idx": 62,
+        "parent": 0,
+        "role": "AXIncrementor",
+        "value": "0"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 21,
+          "w": 97,
+          "x": 410,
+          "y": 383
+        },
+        "idx": 63,
+        "parent": 62,
+        "role": "AXTextField",
+        "value": "00:00:00.000"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 168,
+          "y": 508
+        },
+        "idx": 111,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:00"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 294,
+          "y": 508
+        },
+        "idx": 112,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:04"
+      }
+    ],
+    "strip": [
+      {
+        "frame": {
+          "h": 680,
+          "w": 1024,
+          "x": 0,
+          "y": 30
+        },
+        "idx": 0,
+        "parent": -1,
+        "role": "AXWindow"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 27,
+          "w": 117,
+          "x": 407,
+          "y": 380
+        },
+        "idx": 62,
+        "parent": 0,
+        "role": "AXIncrementor",
+        "value": "0"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 21,
+          "w": 97,
+          "x": 410,
+          "y": 383
+        },
+        "idx": 63,
+        "parent": 62,
+        "role": "AXTextField",
+        "value": "00:00:00.000"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 168,
+          "y": 508
+        },
+        "idx": 111,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:00"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 294,
+          "y": 508
+        },
+        "idx": 112,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:04"
+      }
+    ],
+    "moved": [
+      {
+        "frame": {
+          "h": 680,
+          "w": 1024,
+          "x": 36,
+          "y": 60
+        },
+        "idx": 0,
+        "parent": -1,
+        "role": "AXWindow"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 27,
+          "w": 117,
+          "x": 443,
+          "y": 410
+        },
+        "idx": 59,
+        "parent": 0,
+        "role": "AXIncrementor",
+        "value": "180"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 21,
+          "w": 97,
+          "x": 446,
+          "y": 413
+        },
+        "idx": 60,
+        "parent": 59,
+        "role": "AXTextField",
+        "value": "00:00:06.000"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 168,
+          "y": 508
+        },
+        "idx": 107,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:00"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 294,
+          "y": 508
+        },
+        "idx": 108,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:04"
+      }
+    ],
+    "long": [
+      {
+        "frame": {
+          "h": 680,
+          "w": 1024,
+          "x": 36,
+          "y": 60
+        },
+        "idx": 0,
+        "parent": -1,
+        "role": "AXWindow"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 27,
+          "w": 117,
+          "x": 443,
+          "y": 410
+        },
+        "idx": 59,
+        "parent": 0,
+        "role": "AXIncrementor",
+        "value": "0"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 21,
+          "w": 97,
+          "x": 446,
+          "y": 413
+        },
+        "idx": 60,
+        "parent": 59,
+        "role": "AXTextField",
+        "value": "00:00:00.000"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 168,
+          "y": 508
+        },
+        "idx": 107,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:00"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 294,
+          "y": 508
+        },
+        "idx": 108,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:04"
+      }
+    ]
+  },
+  "steps": {
+    "5": {
+      "action": "drag",
+      "label": "Drag the right end edge of the ember.mp4 clip on V1 (at about 8 s) to the playhead at 00:00:06.000",
+      "step_id": "s5",
+      "risk_level": "caution",
+      "relative_window_xy": [
+        0.3953,
+        0.8
+      ],
+      "visual_anchor_phash": "c1e1e03a1f1e1ece",
+      "to_offset": {
+        "dx": -57.58771200000001,
+        "dy": 0.0
+      },
+      "duration_ms": 450,
+      "hold_ms": 80
+    },
+    "6": {
+      "action": "drag",
+      "label": "Drag the right end edge of the ember.mp4 clip on V1 to the 00:00:06.000 playhead, overshooting slightly to allow for ignored motion",
+      "step_id": "s6",
+      "risk_level": "caution",
+      "relative_window_xy": [
+        0.35029,
+        0.8
+      ],
+      "visual_anchor_phash": "e0e1491a3e1e1eee",
+      "to_offset": {
+        "dx": -25.589760000000012,
+        "dy": 0.0
+      },
+      "duration_ms": 450,
+      "hold_ms": 80
+    },
+    "10": {
+      "action": "hover",
+      "label": "Top-right corner of the ember.mp4 clip on V1 (fade handle)",
+      "step_id": "s10",
+      "risk_level": "safe",
+      "relative_window_xy": [
+        0.3375,
+        0.7329000000000001
+      ],
+      "visual_anchor_phash": "f9a80be8b88bca39",
+      "duration_ms": 300
+    },
+    "11": {
+      "action": "drag",
+      "label": "Drag top right fade handle of ember.mp4 clip on V1 left into the clip to add a fade out",
+      "step_id": "s11",
+      "risk_level": "caution",
+      "relative_window_xy": [
+        0.3296875,
+        0.7405882352941177
+      ],
+      "visual_anchor_phash": "cb1a12c3db3ac3c3",
+      "to_offset": {
+        "dx": -33.47200000000004,
+        "dy": -0.39999999999997726
+      },
+      "duration_ms": 450,
+      "hold_ms": 80
+    }
+  },
+  "sizes": {
+    "start": [
+      19.2,
+      16.8
+    ]
+  },
+  "edges": {
+    "s5": {
+      "frame": {
+        "h": 680,
+        "w": 1024,
+        "x": 0,
+        "y": 30
+      },
+      "cross": 508.0,
+      "origin": 166.4,
+      "scale": 30.13333333333333,
+      "head": 6.0,
+      "approach": false,
+      "edge": 406.8,
+      "inset": -2.012800000000027,
+      "stroke": [
+        141.0,
+        81.0,
+        91.0
+      ]
+    },
+    "s10": {
+      "frame": {
+        "h": 680,
+        "w": 1024,
+        "x": 0,
+        "y": 30
+      },
+      "cross": 508.0,
+      "origin": 166.4,
+      "scale": 31.5,
+      "head": 0,
+      "approach": true,
+      "edge": 345.2,
+      "inset": -4.412800000000004,
+      "stroke": [
+        158.0,
+        80.0,
+        90.0
+      ]
+    }
+  }
+}

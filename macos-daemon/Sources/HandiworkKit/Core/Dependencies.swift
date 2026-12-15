@@ -7,6 +7,12 @@ import Foundation
 @MainActor
 public protocol MessageSink: AnyObject, Sendable {
     func send(_ envelope: OutboundEnvelope)
+    /// A connection-bound emergency path that does not need a responsive main actor.
+    func deadlineSender() -> (@Sendable (OutboundEnvelope) -> Void)?
+}
+
+extension MessageSink {
+    public func deadlineSender() -> (@Sendable (OutboundEnvelope) -> Void)? { nil }
 }
 
 /// What the tick loop needs about the cursor.

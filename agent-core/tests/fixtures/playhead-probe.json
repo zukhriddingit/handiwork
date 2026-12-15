@@ -1,0 +1,152 @@
+{
+  "window_frame": {
+    "h": 681,
+    "w": 1024,
+    "x": 0,
+    "y": 30
+  },
+  "window_image_size": {
+    "h": 851,
+    "w": 1280
+  },
+  "window_title": "/tmp/wk/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut",
+  "ax_tree_json": {
+    "nodes": [
+      {
+        "frame": {
+          "h": 681,
+          "w": 1024,
+          "x": 0,
+          "y": 30
+        },
+        "idx": 0,
+        "parent": -1,
+        "role": "AXWindow",
+        "title": "/tmp/wk/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 168,
+          "y": 508
+        },
+        "idx": 71,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:00"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 294,
+          "y": 508
+        },
+        "idx": 72,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:04"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 32,
+          "w": 84,
+          "x": 308,
+          "y": 516
+        },
+        "idx": 73,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "ember.mp4<br>00:00:06.000"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 52,
+          "x": 8,
+          "y": 347
+        },
+        "idx": 91,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "Duration"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 24,
+          "w": 120,
+          "x": 65,
+          "y": 343
+        },
+        "idx": 92,
+        "parent": 0,
+        "role": "AXTextField",
+        "value": "00:00:01.467"
+      },
+      {
+        "description": "Current position",
+        "enabled": true,
+        "frame": {
+          "h": 27,
+          "w": 117,
+          "x": 407,
+          "y": 380
+        },
+        "idx": 101,
+        "parent": 0,
+        "role": "AXIncrementor",
+        "value": "120"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 21,
+          "w": 97,
+          "x": 410,
+          "y": 383
+        },
+        "idx": 102,
+        "parent": 101,
+        "role": "AXTextField",
+        "value": "00:00:04.000"
+      },
+      {
+        "enabled": true,
+        "frame": {
+          "h": 31,
+          "w": 12,
+          "x": 527,
+          "y": 378
+        },
+        "idx": 103,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": " / "
+      },
+      {
+        "description": "Total Duration",
+        "enabled": true,
+        "frame": {
+          "h": 27,
+          "w": 88,
+          "x": 542,
+          "y": 380
+        },
+        "idx": 104,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:06.000"
+      }
+    ]
+  },
+  "second_values": {
+    "101": "75",
+    "102": "00:00:02.500"
+  }
+}

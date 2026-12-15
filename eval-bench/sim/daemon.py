@@ -146,7 +146,7 @@ class Plan:
 
 
 # The fields an execute_step must share with its previewed step (the daemon's StepOrder.admit).
-STEP_FIELDS = ("action", "x", "y", "text", "key", "dx", "dy")
+STEP_FIELDS = ("action", "x", "y", "text", "key", "dx", "dy", "to_x", "to_y", "duration_ms", "hold_ms")
 
 
 def same_step(planned: dict, step: dict) -> bool:
@@ -408,16 +408,30 @@ class SimDaemon:
                 plan.ended = True  # the daemon ends the session on an out-of-order step
                 return refuse("BAD_REQUEST")
             del plan.remaining[: position + 1]
+        if p["action"] == "drag" and plan and plan.reason != "space" and (
+            plan.destructive or p.get("risk_level") == "destructive"
+        ):
+            return refuse("DESTRUCTIVE_NOT_CONFIRMED")
         if p.get("risk_level") == "destructive" and p.get("confirmed") is not True:
             return refuse("DESTRUCTIVE_NOT_CONFIRMED")
 
         action = p["action"]
         m = self.model
-        if action in ("click", "double_click", "right_click", "scroll"):
+        if action == "drag":
+            start = self.screen.to_viewport(p["x"], p["y"])
+            end = self.screen.to_viewport(p["to_x"], p["to_y"])
+            record.update(to_x=p["to_x"], to_y=p["to_y"])
+            self.cursor = {"x": p["to_x"], "y": p["to_y"]}
+            if m and start and end:
+                record["hit"], record["to_hit"] = m.hit_test(*start), m.hit_test(*end)
+                record["applied"] = m.drag(record["hit"], record["to_hit"])
+        elif action in ("click", "double_click", "right_click", "scroll", "hover"):
             x, y = p.get("x"), p.get("y")
             if not isinstance(x, int | float) or not isinstance(y, int | float):
                 return refuse("BAD_REQUEST")
             self.cursor = {"x": float(x), "y": float(y)}
+            if action == "hover":
+                record["applied"] = True
             vp = self.screen.to_viewport(x, y)
             if m is not None and vp is not None and action in ("click", "double_click"):
                 hit = m.click_at(*vp)

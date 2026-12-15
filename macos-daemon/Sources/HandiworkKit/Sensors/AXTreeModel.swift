@@ -128,6 +128,23 @@ public enum AXNodeConversion {
     /// The roles whose selection is read and listed: text the model may be about to type over.
     public static let selectionRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
 
+    /// Qt can expose hidden docks whose cells crash the app when queried. Stop at the dock,
+    /// before reading its children. Check individual displays, since there can be gaps between them.
+    static func skipsSubtree(_ s: AXElementSnapshot, screens: [CGRect]) -> Bool {
+        skipsSubtree(frame: s.frame, hidden: s.hidden == true, screens: screens)
+    }
+
+    /// The same predicate on a frame and hidden flag alone, for walks that batch their own reads
+    /// (`DropTextProof`).
+    static func skipsSubtree(frame: CGRect?, hidden: Bool, screens: [CGRect]) -> Bool {
+        if hidden { return true }
+        guard !screens.isEmpty, let frame else { return false }
+        // Zero-size wrappers can still have visible children at their location.
+        return !screens.contains { screen in
+            frame.isEmpty ? screen.intersects(frame) : !screen.intersection(frame).isEmpty
+        }
+    }
+
     /// Zero-size and invisible nodes are dropped from trees and ancestor paths.
     /// A node with no frame at all is kept (some containers do not report one).
     public static func isKept(_ s: AXElementSnapshot) -> Bool {
@@ -178,29 +195,37 @@ struct WindowPage {
     }
 
     static func read<E: PageTreeElement>(_ window: E, windowSnapshot: AXElementSnapshot,
-                                         maxDepth: Int, maxNodes: Int, originOnly: Bool)
+                                         maxDepth: Int, maxNodes: Int, originOnly: Bool, screens: [CGRect] = [.infinite])
         -> (tree: AXTreeBuilder.Result, origin: String?) {
+        guard !AXNodeConversion.skipsSubtree(windowSnapshot, screens: screens) else {
+            return (.init(nodes: [], truncated: false), nil)
+        }
         var page = WindowPage(windowFrame: windowSnapshot.frame)
-        let tree: AXTreeBuilder.Result
+        var tree: AXTreeBuilder.Result
         if originOnly {
             tree = .init(nodes: [AXNodeConversion.node(from: windowSnapshot)], truncated: false)
         } else {
             tree = AXTreeBuilder.build(roots: [(window, .window)], maxDepth: maxDepth, maxNodes: maxNodes,
-                                       webArea: { element, frame in page.consider(frame, url: element.webURL()) })
+                                       screens: screens, webArea: { element, frame in page.consider(frame, url: element.webURL()) })
         }
-        if originOnly || tree.truncated { page.search(window) }
+        if originOnly || tree.truncated { page.search(window, screens: screens) }
+        if AXWalkBudget.exhausted {
+            tree.truncated = true
+            return (tree, nil)  // Unvisited siblings may own the page.
+        }
         return (tree, page.origin)
     }
 
     /// Search breadth first so a large page subtree cannot crowd out its siblings.
-    private mutating func search<E: PageTreeElement>(_ root: E, limit: Int = 512) {
+    private mutating func search<E: PageTreeElement>(_ root: E, screens: [CGRect], limit: Int = 512) {
         var queue = [root]
         var index = 0
-        while index < queue.count && index < limit {
+        while index < queue.count && index < limit && !AXWalkBudget.exhausted {
             let element = queue[index]
             index += 1
             let s = element.originSnapshot()
-            if s.hidden == true { continue }
+            if AXWalkBudget.exhausted { break }
+            if AXNodeConversion.skipsSubtree(s, screens: screens) { continue }
             if s.role == "AXWebArea" {
                 consider(s.frame, url: element.webURL())
                 continue
@@ -255,7 +280,7 @@ public enum AXTreeBuilder {
     /// - `maxDepth` bounds AX depth (1 = roots only). Pass-through wrappers (see `isPassThrough`) do
     ///   not count; a hard cap of `4 * maxDepth` raw levels still applies.
     /// - Dropped (zero-size) nodes are not emitted; their visible children are attached to the
-    ///   nearest kept ancestor. A hidden node's subtree is skipped.
+    ///   nearest kept ancestor. Hidden and entirely off-screen subtrees are skipped.
     /// - The walk collects up to `maxVisits` elements (default `3 * maxNodes`, at least 200). When more
     ///   than `maxNodes` were collected, the budget goes first to roots, then interactive nodes with
     ///   their ancestors, then other nodes with their ancestors, and last to leaf static text.
@@ -266,6 +291,7 @@ public enum AXTreeBuilder {
         maxDepth: Int,
         maxNodes: Int,
         maxVisits: Int? = nil,
+        screens: [CGRect] = [.infinite],
         webArea: ((E, CGRect?) -> Void)? = nil
     ) -> Result {
         var cands: [Candidate] = []
@@ -276,19 +302,23 @@ public enum AXTreeBuilder {
 
         /// Reads one element, counting it against the visit budget. Nil when the budget is spent.
         func read(_ el: E) -> AXElementSnapshot? {
-            guard visits < visitBudget else {
+            guard !AXWalkBudget.exhausted, visits < visitBudget else {
                 truncated = true
                 return nil
             }
             visits += 1
-            return el.snapshot()
+            let snapshot = el.snapshot()
+            guard !AXWalkBudget.exhausted else {
+                truncated = true
+                return nil
+            }
+            return snapshot
         }
 
         func visit(_ el: E, snap: AXElementSnapshot, kind: RootKind, effDepth: Int, rawDepth: Int, parent: Int,
                    insideWebArea: Bool) {
-            if snap.hidden == true { return }
             let isWebArea = snap.role == "AXWebArea"
-            if kind == .window, isWebArea, !insideWebArea {
+            if kind == .window, isWebArea, !insideWebArea, !AXWalkBudget.exhausted {
                 webArea?(el, snap.frame)
             }
             var me = parent
@@ -299,17 +329,19 @@ public enum AXTreeBuilder {
             }
             // Closed menus: list the menu bar item (or submenu item), not the items of its menu.
             if kind != .window, snap.role == "AXMenuBarItem" || snap.role == "AXMenuItem", snap.selected != true { return }
+            // Emit already-read siblings even when we cannot descend any farther.
+            guard !AXWalkBudget.exhausted else { truncated = true; return }
             let kids = el.children()
+            guard !AXWalkBudget.exhausted else { truncated = true; return }
             if kids.isEmpty { return }
             // Children are read before deciding whether this node is a pass-through wrapper, which
             // depends on how many of them are actually visible.
-            var kidSnaps: [(element: E, snap: AXElementSnapshot)] = []
-            kidSnaps.reserveCapacity(kids.count)
+            var live: [(element: E, snap: AXElementSnapshot)] = []
+            live.reserveCapacity(kids.count)
             for k in kids {
                 guard let ks = read(k) else { break }
-                kidSnaps.append((k, ks))
+                if !AXNodeConversion.skipsSubtree(ks, screens: screens) { live.append((k, ks)) }
             }
-            let live = kidSnaps.filter { $0.snap.hidden != true }
             if live.isEmpty { return }
             let visible = live.filter { AXNodeConversion.isKept($0.snap) }.count
             let childEff = isPassThrough(snap, childCount: visible) ? effDepth : effDepth + 1
@@ -325,6 +357,7 @@ public enum AXTreeBuilder {
 
         for root in roots {
             guard let snap = read(root.element) else { break }
+            if AXNodeConversion.skipsSubtree(snap, screens: screens) { continue }
             visit(root.element, snap: snap, kind: root.kind, effDepth: 0, rawDepth: 0, parent: -1, insideWebArea: false)
         }
 
@@ -377,7 +410,7 @@ public enum AXTreeBuilder {
             newIndex[i] = nodes.count
             nodes.append(n)
         }
-        return Result(nodes: nodes, truncated: truncated)
+        return Result(nodes: nodes, truncated: truncated || AXWalkBudget.incomplete)
     }
 
     /// Concatenates separately built trees, renumbering `idx`/`parent`.

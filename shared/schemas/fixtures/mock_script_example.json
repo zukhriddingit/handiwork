@@ -2,6 +2,17 @@
   "click_noise_px": 2,
   "latency_ms": 20,
   "tasks": {
+    "reveal_handle": {
+      "steps": [
+        { "action": "hover", "target": { "title": "Clip" }, "duration_ms": 375 },
+        { "action": "drag", "target": { "title": "Clip" }, "to_target": { "title": "Track" } }
+      ]
+    },
+    "drag_clip": {
+      "steps": [
+        { "action": "drag", "target": { "title": "Clip" }, "to_target": { "title": "Track" } }
+      ]
+    },
     "sandbox_exporter_export_csv": {
       "steps": [
         { "action": "click", "target": { "identifier": "btn-export", "title": "Export", "role": "AXButton" }, "label": "Export" },

@@ -30,7 +30,7 @@ INTERACTIVE = {
     # selected text) never reached the model. The core already treats it as a text input.
     "AXComboBox",
 }
-POINTER = {"click", "double_click", "right_click", "scroll"}
+POINTER = {"click", "double_click", "right_click", "scroll", "drag", "hover"}
 DESTRUCTIVE = re.compile(
     r"\b(delet\w*|trash|eras\w*|remov\w*|discard\w*|send\w*|sent|submit|pay\w*|purchas\w*|buy|"
     r"overwrit\w*|replac\w*|"
@@ -155,6 +155,22 @@ def nodes(obs):
     return (obs.get("ax_tree_json") or {}).get("nodes", [])
 
 
+def complete_tree(obs):
+    """Only a populated, uncut AX read can exclude a blocker or competing control."""
+    tree = (obs or {}).get("ax_tree_json") or {}
+    if tree.get("truncated"):
+        return False
+    return any(
+        n.get("role") in {"AXWindow", "AXSheet", "AXDialog", "AXPopover", "AXAlert"}
+        for n in tree.get("nodes", [])
+    )
+
+
+def require_tree(obs):
+    if not complete_tree(obs):
+        raise CoreError("MISSING_AX_TREE")
+
+
 def visible_nodes(obs):
     return [
         n
@@ -260,7 +276,7 @@ def subtree_complete(node, obs):
     """Whether the tree lists all of a node's descendants: only when it was not cut. The daemon's
     walker reads a node's siblings before its children, so even a later node outside the box can
     follow a cut among the box's own children (Codex). Shotcut's trees are well under the limit."""
-    return not (obs.get("ax_tree_json") or {}).get("truncated")
+    return complete_tree(obs)
 
 
 def spin_box_owner_matches(selector, field, obs):
@@ -291,11 +307,14 @@ def owned_spin_box_field(selector, obs):
 
 # Where a key with no modifier is typed as text rather than taken as a shortcut.
 KEY_FIELDS = TYPED_ROLES | {"AXSecureTextField"}
+DIALOG_CONTROLS = INTERACTIVE | KEY_FIELDS | {"AXMenuButton", "AXSlider", "AXSwitch", "AXIncrementor"}
 
 
 def option_owner(obs):
     """The text box that keeps the keys while AX reports the highlighted option of its list as
     focused (VS Code's Quick Open), when exactly one is named like that list."""
+    if not complete_tree(obs):
+        return None
     owners = [n for n in nodes(obs) if n.get("role") in TYPED_ROLES and option_focus(n, obs)]
     return owners[0] if len(owners) == 1 else None
 
@@ -696,6 +715,7 @@ def holds_point(r, x, y):
 def element_at(obs, x, y):
     if x is None or y is None:
         return None
+    require_tree(obs)
     hits = [n for n in table(obs).values() if holds_point(n["frame"], x, y)]
     return min(hits, key=lambda n: n["frame"]["w"] * n["frame"]["h"], default=None)
 
@@ -712,7 +732,8 @@ def mark_boxes(image, elements, frame):
         right, bottom = pixels(frame, image.size, box["x"] + box["w"], box["y"] + box["h"])
         if right <= 0 or bottom <= 0 or x >= image.width or y >= image.height:
             continue
-        draw.rectangle((x, y, right, bottom), outline="#ff4070", width=2)
+        color = "#00ffff" if i < 0 else "#ff4070"
+        draw.rectangle((x, y, right, bottom), outline=color, width=2)
         label = f"[{i}]"
         width, height = int(font.getlength(label)) + 6, 19
         if width > image.width or height > image.height:
@@ -726,25 +747,26 @@ def mark_boxes(image, elements, frame):
             for tx in xs:
                 if all(tx + width <= a or tx >= c or ty + height <= b or ty >= d for a, b, c, d in occupied):
                     occupied.append((tx, ty, tx + width, ty + height))
-                    tags.append((tx, ty, tx + width - 1, ty + height - 1, label))
+                    tags.append((tx, ty, tx + width - 1, ty + height - 1, label, i < 0))
                     break
             else:
                 continue
             break
-    for x, y, right, bottom, label in tags:
+    for x, y, right, bottom, label, visual in tags:
         draw.rectangle((x, y, right, bottom), fill="#101625")
-        draw.text((x + 3, y + 1), label, font=font, fill="white")
+        draw.text((x + 3, y + 1), label, font=font, fill="#00ffff" if visual else "white")
     return occupied
 
 
-def model_view(obs, pure=False, *, reveal=False):
+def model_view(obs, pure=False, *, reveal=False, visual_boxes=None):
     data = obs.get("window_b64")
     mime = obs.get("image_media_type", "image/jpeg")
     if pure:
         if not data:
             raise CoreError("MISSING_WINDOW_IMAGE")
-        return "", [(mime, data)]
-    elements = table(obs, reveal=reveal)
+        if not visual_boxes:
+            return "", [(mime, data)]
+    elements = {} if pure else table(obs, reveal=reveal)
     rows = [
         f"[{i}] {n['role']} "
         + " | ".join(str(n[k]) for k in ("title", "identifier", "description", "value") if n.get(k))
@@ -752,18 +774,62 @@ def model_view(obs, pure=False, *, reveal=False):
     ]
     images = []
     if (image := decode_image(data)) is not None and obs.get("window_frame"):
-        mark_boxes(image, elements, window(obs))
+        marks = {i: {"frame": box} for i, box in (visual_boxes or {}).items()}
+        mark_boxes(image, elements | marks, window(obs))
         buf = io.BytesIO()
         image.save(buf, format="JPEG", quality=87)
         images.append(("image/jpeg", base64.b64encode(buf.getvalue()).decode()))
     elif data:
         images.append((mime, data))
-    if obs.get("crop_b64"):
+    if not pure and obs.get("crop_b64"):
         images.append((mime, obs["crop_b64"]))
     return "\n".join(rows), images
 
 
-def risk_for(step, node=None):
+FIELD_REPLACE = re.compile(r"\breplac(?:e|ed|ing|ement)\b", re.I)
+
+
+def dialogs(obs):
+    return {
+        (n["role"], n.get("subrole"), n.get("title"))
+        for n in nodes(obs)
+        if any(
+            kind in str(n.get("role", "") + (n.get("subrole") or "")).lower()
+            for kind in ("sheet", "dialog", "alert")
+        )
+    }
+
+
+def selects_all(step):
+    return (
+        step["action"] == "hotkey"
+        and (step.get("key") or "").casefold() == "a"
+        and step.get("modifiers") == ["cmd"]
+    )
+
+
+def field_entry(step):
+    if step["action"] == "type":
+        return not types_return(step) and "\t" not in (step.get("text") or "")
+    return selects_all(step)
+
+
+def field_replacement(step):
+    """A label whose risk depends on the text input receiving this step."""
+    return field_entry(step) and bool(FIELD_REPLACE.search(step.get("label") or ""))
+
+
+def editable_input(node):
+    return (
+        node and node.get("role") in TYPED_ROLES and node.get("subrole") != "AXSecureTextField"
+        and node.get("enabled") is not False
+        and node.get("editable") is not False and not node.get("hidden")
+    )
+
+
+def risk_for(step, node=None, *, obs=None, clicked=None):
+    if step["action"] == "hover":
+        return step.get("risk_level") or "safe"
     node = node or {}
     title = (node.get("title") or node.get("description") or "").rstrip()
     # The identifier may be a list: a control's and the part of it clicked, judged apart (ninth
@@ -771,8 +837,29 @@ def risk_for(step, node=None):
     ids = node.get("identifier")
     ids = list(ids) if isinstance(ids, (list, tuple)) else [ids]
     details = [step.get("label"), title, *ids, node.get("description")]
+    if field_entry(step):
+        # hw-weekly-5 s10: Cmd+A in a spin box "so it can be replaced". Ignore only
+        # that label word. Still judge the field, its focused owner and the input.
+        field = keyboard_field(obs) if obs else None
+        # hw-weekly-7 s15/s16: the clicked Duration field takes the keys but only
+        # the window reports focus. This fallback applies solely to the label exemption.
+        if (
+            clicked and not field and (field_replacement(step) or selects_all(step)) and complete_tree(obs)
+            and not any(n.get("focused") and n.get("role") != "AXWindow" for n in nodes(obs))
+        ):
+            field = clicked
+            details.extend((field.get("title"), field.get("description"), field.get("identifier")))
+        if editable_input(node) or editable_input(field):
+            details[0] = FIELD_REPLACE.sub("", details[0] or "")
+            parent = (field or node).get("parent")
+            for n in nodes(obs or {}):
+                if n is field or (
+                    n.get("role") == "AXIncrementor"
+                    and (n.get("focused") or (parent is not None and n.get("idx") == parent))
+                ):
+                    details.extend((n.get("title"), n.get("description"), n.get("identifier")))
     text = node.get("role") in {"AXStaticText", "AXHeading"}
-    if text and step["action"] in {"click", "double_click", "right_click"}:
+    if text and step["action"] in {"click", "double_click", "right_click", "drag"}:
         # Clicked text says what it does in its value ("Remove account" in a row named "Row 1");
         # only text: a field's value is what was typed (second Gemini review).
         details.append(node.get("value"))
@@ -809,9 +896,11 @@ def risk_for(step, node=None):
         key = "delete"
     inputs = " ".join(str(v) for v in (step.get("text"), key) if v)
     words += " " + re.sub(r"([a-z])([A-Z])", r"\1 \2", inputs).replace("_", " ")
+    if step["action"] == "drag" and re.search(r"\bbin\b", words, re.I):
+        return "destructive"
     if step.get("risk_level") == "destructive" or DESTRUCTIVE.search(words):
         return "destructive"
-    if step.get("risk_level") == "caution" or step["action"] in {"type", "hotkey", "right_click"}:
+    if step.get("risk_level") == "caution" or step["action"] in {"type", "hotkey", "right_click", "drag"}:
         return "caution"
     return "safe"
 
@@ -822,10 +911,14 @@ class Target:
     y: float | None = None
     node: dict | None = None
     signal: str | None = None
+    drop: "Target | None" = None
+    reveal_box: dict | None = None
+    ring_grip: bool = False
+    media_edge: dict | None = None
 
     @property
     def bbox(self):
-        return self.node["frame"] if self.node else None
+        return self.reveal_box or (self.node.get("frame") if self.node else None)
 
 
 # "I agree" and "Block" are a cookie banner's and a browser permission prompt's own words (Codex,
@@ -1193,7 +1286,7 @@ def consent_prompt(node, obs):
     for consent. Never "Enable Wi-Fi" or "Accept invitation" (Codex)."""
     if not accepts(node) or not plain_accept(node):
         return False
-    if CONSENT_CONTEXT.search(label_of(node)):
+    if not complete_tree(obs) or CONSENT_CONTEXT.search(label_of(node)):
         return True
     if refusal_for(node, obs) is not None:
         return True  # the click path's own evidence (Codex, round 30: "Accept all" beside "Only necessary")
@@ -1222,6 +1315,8 @@ def least_sharing(answer, obs):
     prompt lists a least-sharing option (Reject, Decline, Only necessary, Not now...), click that
     one instead, once, and mark it a dismissal.
     """
+    if answer.get("action") in CONSENT_CLICKS | {"right_click", "drag"}:
+        require_tree(obs)
     chosen = consent_choice(answer, obs)
     if not chosen or not CONSENT_ACCEPT.search(label_of(chosen)):
         return answer
@@ -1303,6 +1398,8 @@ def default_scroll_target(obs, pure=False, near=None):
     holds that point wins, so a sidebar row is revealed by scrolling the sidebar.
     """
     frame = window(obs)
+    if not pure:
+        require_tree(obs)
     shown = [] if pure else visible_nodes(obs)
     # An open sheet or popover takes the scroll, and only its own scroll areas count: never the
     # pane behind it, whose frame may overlap the sheet's (Codex, second review).
@@ -1322,7 +1419,199 @@ def default_scroll_target(obs, pure=False, near=None):
     return Target(*center(best or frame), None, "vlm")
 
 
+def drag_hit(obs, x, y):
+    """A drop zone can be a named group or image with no click action or numbered mark."""
+    control = element_at(obs, x, y)
+    if control:
+        return control
+    candidates = (
+        node for node in visible_nodes(obs)
+        if node["role"] not in {"AXWindow", "AXApplication", "AXWebArea"}
+        and not node.get("hidden")
+        and (full_name(node) or node.get("identifier"))
+        and holds_point(node["frame"], x, y)
+    )
+    return min(candidates, key=lambda n: n["frame"]["w"] * n["frame"]["h"], default=None)
+
+
+def safe_press_point(point, obs):
+    """Check both the selected node and any control covering the effective point."""
+    if not complete_tree(obs):
+        return False
+    hits = [point.node, drag_hit(obs, point.x, point.y)]
+    hits.extend(n for n in table(obs).values() if holds_point(n["frame"], point.x, point.y))
+    return not any(consent_prompt(node, obs) for node in hits)
+
+
+def drag_visible(target, obs, screens=None):
+    """No extrapolation from a single window. A second window needs its own visible AX root."""
+    if not target or not target.drop or not obs.get("window_frame"):
+        return False
+    if (target.x, target.y) == (target.drop.x, target.drop.y):
+        return False
+    for point in (target, target.drop):
+        x, y = point.x, point.y
+        if x is None or y is None:
+            return False
+        if not safe_press_point(point, obs):
+            return False
+        if screens is not None and not any(holds_point(s["frame"], x, y) for s in screens):
+            return False
+        chain = ancestors(point.node, obs) if point.node else []
+        if point.node and (point.node.get("hidden") or not point.node.get("enabled", True)):
+            return False
+        for node in chain:
+            if node.get("hidden") or (
+                node["role"] in CLIPPING and node.get("frame") and not holds_point(node["frame"], x, y)
+            ):
+                return False
+        if not holds_point(window(obs), x, y) and not any(
+            n["role"] == "AXWindow" and n.get("frame") for n in chain
+        ):
+            return False
+    return True
+
+
+def hover_duration(step):
+    value = step.get("duration_ms")
+    if value is None:
+        return 300
+    if type(value) is not int or not 100 <= value <= 2000:
+        raise CoreError("INVALID_HOVER_DURATION")
+    return value
+
+
+def drag_timing(step):
+    values = {}
+    for name, low, high, default in (("duration_ms", 100, 3000, 450), ("hold_ms", 0, 1000, 80)):
+        value = step.get(name)
+        if value is None:
+            value = default
+        if type(value) is not int or not low <= value <= high:
+            raise CoreError("INVALID_DRAG_TIMING")
+        values[name] = value
+    if values["hold_ms"] > 200 and values["duration_ms"] > 2200:
+        raise CoreError("INVALID_DRAG_TIMING")
+    return values
+
+
+def drag_end(answer, prefix, obs, pure):
+    mark = answer.get(prefix + "ax_id")
+    if mark is not None and not pure:
+        if type(mark) is not int:
+            raise CoreError("UNKNOWN_AX_ID")
+        return model_target({"action": "click", "ax_id": mark}, obs)
+    x, y = answer.get(prefix + "x"), answer.get(prefix + "y")
+    if not all(type(v) in (float, int) and v >= 0 for v in (x, y)):
+        raise CoreError("INVALID_MODEL_POINT")
+    # Accept a pair of image pixel coordinates too. Never mix a fraction with a pixel.
+    if x > 1 or y > 1:
+        if not all(float(v).is_integer() for v in (x, y)):
+            raise CoreError("INVALID_MODEL_POINT")
+        size = obs.get("window_image_size")
+        if not size or not size["w"] or not size["h"]:
+            raise CoreError("INVALID_MODEL_POINT")
+        x, y = x / size["w"], y / size["h"]
+    if not (0 <= x < 1 and 0 <= y < 1):
+        raise CoreError("INVALID_MODEL_POINT")
+    gx, gy = global_point(window(obs), x, y)
+    if answer["action"] == "hover" and not complete_tree(obs):
+        return Target(gx, gy, signal="vlm")  # No press, no claim about an underlying control.
+    return Target(gx, gy, drag_hit(obs, gx, gy), "vlm")
+
+
+def field_view(node, obs):
+    """Visible part of a text input, including flattened scroll views."""
+    frame = node["frame"]
+    by_index = {n["idx"]: n for n in nodes(obs) if "idx" in n}
+    for parent in parent_chain(node, by_index):
+        view = parent.get("frame")
+        if parent["role"] in CLIPPING and view and view["w"] > 0 and view["h"] > 0:
+            frame = clip(frame, view)
+            if not frame or parent["role"] == "AXMenu":
+                return frame
+
+    # In flattened trees the editor can extend past a pair of sibling
+    # scrollbars. A smaller embedded scroller doesn't own the editor.
+    bars = [
+        n["frame"] for n in visible_nodes(obs)
+        if n["role"] == "AXScrollBar" and not n.get("hidden") and n.get("parent") == node.get("parent")
+    ]
+    for bottom in bars:
+        for right in bars:
+            if (
+                bottom["w"] > bottom["h"] and right["h"] > right["w"]
+                and abs(bottom["x"] + bottom["w"] - right["x"]) <= 1
+                and abs(right["y"] + right["h"] - bottom["y"]) <= 1
+            ):
+                view = dict(x=bottom["x"], y=right["y"], w=bottom["w"], h=right["h"])
+                overlap = clip(frame, view)
+                if overlap and (
+                    view["w"] >= frame["w"] or (node["role"] == "AXTextArea" and view["h"] >= frame["h"])
+                ):
+                    frame = overlap
+    return frame
+
+
+def visible_point(node, obs, point):
+    """A floating menu clips its own children independently of the underlying window."""
+    if node and node.get("hidden"):
+        return False
+    if node and node["role"] in {"AXMenuBarItem", "AXMenu"}:
+        return True
+    if node:
+        parents = {n["idx"]: n for n in nodes(obs) if "idx" in n}
+        for parent in parent_chain(node, parents):
+            frame = parent.get("frame")
+            if parent["role"] in CLIPPING and frame and frame["w"] > 0 and frame["h"] > 0:
+                if not holds_point(frame, *point):
+                    return False
+                if parent["role"] == "AXMenu":
+                    return True
+                # A drag can have an independently observed second AX window.
+                if parent["role"] == "AXWindow" and sum(n["role"] == "AXWindow" for n in nodes(obs)) > 1:
+                    return not parent.get("hidden")
+    return not obs.get("window_frame") or holds_point(obs["window_frame"], *point)
+
+
+def ax_target(node, obs, action, point=None):
+    """Keep an explicit word point or aim at the visible center. A shifted
+    point may expose another control, whose identity the field cannot prove.
+    """
+    if not complete_tree(obs):
+        return None
+    raw = center(node["frame"])
+    if action in {"click", "double_click"} and node["role"] in KEY_FIELDS:
+        frame = field_view(node, obs)
+        if not frame or (point and not holds_point(frame, *point)):
+            return None
+        point = point or (raw if holds_point(frame, *raw) else center(frame))
+        if point != raw:
+            owners = parent_chain(node, {n["idx"]: n for n in nodes(obs) if "idx" in n})
+            numbered_hits = {id(n) for n in table(obs).values()}
+            if any(
+                other is not node and other not in owners
+                and (other["role"] in DIALOG_CONTROLS or id(other) in numbered_hits)
+                and not other.get("hidden") and holds_point(other["frame"], *point)
+                for other in visible_nodes(obs)
+            ):
+                return None
+    if not visible_point(node, obs, point or raw):
+        return None
+    return Target(*(point or raw), node, "ax")
+
+
 def model_target(answer, obs, pure=False, near=None):
+    if answer["action"] == "hover":
+        hover_duration(answer)
+        return drag_end(answer, "", obs, pure)
+    if answer["action"] == "drag":
+        drag_timing(answer)
+        target = drag_end(answer, "", obs, pure)
+        target.drop = drag_end(answer, "to_", obs, pure)
+        if not drag_visible(target, obs):
+            raise CoreError("INVALID_MODEL_POINT")
+        return target
     if answer["action"] not in POINTER:
         return Target()
     ax_id = answer.get("ax_id")
@@ -1333,16 +1622,22 @@ def model_target(answer, obs, pure=False, near=None):
         node = table(obs).get(ax_id)
         if node is None:
             raise CoreError("UNKNOWN_AX_ID")
+        point = None
         if node["role"] == "AXTextArea" and x is not None and y is not None and 0 <= x <= 1 and 0 <= y <= 1:
             # full-haiku-32, TextEdit: "double-click amber" came with the text area's number and a
             # point on the word. The area's center lies below the line and selects nothing.
             gx, gy = global_point(window(obs), x, y)
             if holds_point(node["frame"], gx, gy):  # the daemon refuses a point outside its box
-                return Target(gx, gy, node, "ax")
-        return Target(*center(node["frame"]), node, "ax")
+                point = gx, gy
+        target = ax_target(node, obs, answer["action"], point)
+        if not target:
+            raise CoreError("INVALID_MODEL_POINT")
+        return target
     if x is None or y is None or not (0 <= x <= 1 and 0 <= y <= 1):
         raise CoreError("INVALID_MODEL_POINT")
     gx, gy = global_point(window(obs), x, y)
+    if pure and answer["action"] == "scroll":
+        return Target(gx, gy, None, "vlm")
     return Target(gx, gy, element_at(obs, gx, gy), "vlm")
 
 
@@ -1365,6 +1660,8 @@ def deletes_text(step, obs, future=False):
         return False
     if step.get("modifiers"):
         return False  # Cmd+Backspace is Move to Trash in Finder
+    if not complete_tree(obs):
+        return False
     if future:
         return True
     focused = next((n for n in nodes(obs) if n.get("focused") and n.get("role") != "AXWindow"), None)
@@ -1380,6 +1677,8 @@ def return_in_destructive_dialog(focused, obs):
     holds a button that would delete, send or overwrite. The daemon also reads the default button
     itself."""
 
+    if not complete_tree(obs):
+        return True
     by_index = {n.get("idx"): n for n in nodes(obs)}
 
     def dialog(n):
@@ -1418,19 +1717,21 @@ def return_in_destructive_dialog(focused, obs):
     return False
 
 
-def move_for(step, target, obs, index, *, future=False):
+def move_for(step, target, obs, index, *, future=False, clicked=None):
     if step["action"] == "hotkey" and step.get("key") != canonical_key(step.get("key")):
         # A stored or recorded "\r" is sent, judged and retried as "return" (Codex).
         step = step | {"key": canonical_key(step.get("key"))}
     x, y = target.x, target.y
-    hit = target.node or element_at(obs, x, y)
+    if step["action"] in CONSENT_CLICKS | {"right_click", "drag"}:
+        require_tree(obs)
+    hit = target.node or (element_at(obs, x, y) if complete_tree(obs) else None)
     # Return/Enter can submit a form, send a message, or execute a terminal command. A line break in
     # typed text is the same key press (the daemon sends Return for it), so it is judged the same.
     if presses_return(step) or types_return(step):
         focused = next((n for n in nodes(obs) if n.get("focused") and n.get("role") != "AXWindow"), {})
         app = (obs.get("app_name") or obs["bundle_id"]).casefold()
         if (
-            (not future and obs.get("ax_tree_json") is None)
+            not complete_tree(obs)
             or "cmd" in (step.get("modifiers") or [])
             or any(name in app for name in ("terminal", "iterm", "imessage", "messages", "ichat"))
             or (not future and DESTRUCTIVE.search(f"{focused.get('title', '')} {focused.get('value', '')}"))
@@ -1449,17 +1750,17 @@ def move_for(step, target, obs, index, *, future=False):
         level = risk_for(step | {"key": None}, hit)
         label = step.get("label") or step["action"]
     else:
-        clicked = step["action"] in {"click", "double_click", "right_click"}
+        is_click = step["action"] in {"click", "double_click", "right_click"}
         above = []
-        if hit and clicked:
+        if hit and is_click:
             above = [(a.get("role"), full_name(a), a) for a in ancestors(hit, obs)]
-        activated = judged_as(hit, above) if hit and clicked else None
+        activated = judged_as(hit, above) if hit and is_click else None
         if activated:
             # A click on the control or editor it activates (fifth Gemini review); the hit's own
             # identifier still counts.
             ids = [activated.get("identifier"), hit.get("identifier")]
             level = risk_for(step, activated | {"identifier": ids})
-        elif control := (enclosing_control(above) if hit and clicked and held_by_control(hit) else None):
+        elif control := (enclosing_control(above) if hit and is_click and held_by_control(hit) else None):
             # A part is judged by the control it sits in too: an icon inside "Remove item" on a
             # drifted page, or in a model run (third Gemini review). The step's label names that
             # control, so it is judged with the control's role, and the part by its own words: a
@@ -1469,7 +1770,7 @@ def move_for(step, target, obs, index, *, future=False):
             if risk_for(step, control) == "destructive":
                 level = "destructive"
         else:
-            level = risk_for(step, hit)
+            level = risk_for(step, hit, obs=None if future else obs, clicked=clicked)
         label = step.get("label") or (hit or {}).get("title") or step["action"]
     preview = dict(
         step_id=step["step_id"],
@@ -1482,6 +1783,17 @@ def move_for(step, target, obs, index, *, future=False):
         risk_level=level,
         **{k: step[k] for k in ("text", "key", "modifiers", "dx", "dy") if step.get(k) is not None},
     )
+    if step["action"] == "hover":
+        preview["duration_ms"] = hover_duration(step)
+    if step["action"] == "drag":
+        if not drag_visible(target, obs):
+            raise CoreError("INVALID_MODEL_POINT")
+        drop = target.drop
+        preview.update(to_x=drop.x, to_y=drop.y, to_bbox=drop.bbox, **drag_timing(step))
+        for point in (target, drop):
+            node = point.node or drag_hit(obs, point.x, point.y)
+            if node and any(risk_for(step, n) == "destructive" for n in [node, *ancestors(node, obs)]):
+                preview["risk_level"] = "destructive"
     return Move(step, target, preview)
 
 

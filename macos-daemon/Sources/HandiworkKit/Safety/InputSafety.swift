@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import Synchronization
 import Foundation
 
 /// AX identities are immutable CF references. CFEqual compares the actual remote elements,
@@ -79,6 +80,9 @@ public struct InputFocus: @unchecked Sendable, Equatable {
     /// For a focused spin box (AXIncrementor): its one text field, which takes the keys, as an
     /// `ax_tree` would list it. Nil otherwise, or when it has no text field or more than one.
     var spinBoxField: AXNode?
+    /// For static text hit at a drag's drop point: what the release fallback judges it by
+    /// (`Drag.inertText`). Nil otherwise or when unread.
+    var text: DropText?
 
     /// A menu, its bar or one of its items has focus: choosing an item closes the menu.
     public var isMenu: Bool { SystemInputProbe.menuRoles.contains(role) }
@@ -243,9 +247,10 @@ public enum HotkeyTarget {
     /// - afterCompletedStep: a step of this plan has completed. Such a step may have opened another
     ///   window of the same app (File > New, then Cmd+S), so only the app must still match.
     ///   Before any step has run, the shortcut must land in the very window that had focus at approval.
-    /// An unreadable focus on either side is not evidence of a change and is allowed.
+    /// Once anchored, an unreadable destination cannot authorize a shortcut.
     public static func allows(anchor: InputFocus?, current: InputFocus?, afterCompletedStep: Bool) -> Bool {
-        guard let anchor, let current else { return true }
+        guard let anchor else { return true }
+        guard let current else { return false }
         return afterCompletedStep ? current.pid == anchor.pid : current.sameWindow(as: anchor)
     }
 }
@@ -278,7 +283,9 @@ public enum UnreportedFieldFocus {
     /// with the same name (a hit test can hand back a new object for the same control). Two
     /// unnamed fields at the same place are not taken for each other.
     public static func sameField(_ hit: InputFocus, as clicked: InputFocus) -> Bool {
-        hit == clicked || (!clicked.name.trimmingCharacters(in: .whitespaces).isEmpty
+        if let current = hit.node, let original = clicked.node,
+           current.identifier != original.identifier { return false }
+        return hit == clicked || (!clicked.name.trimmingCharacters(in: .whitespaces).isEmpty
                            && hit.name == clicked.name && hit.sameField(as: clicked))
     }
 
@@ -289,12 +296,39 @@ public enum UnreportedFieldFocus {
 
     public static func allows(current: InputFocus?, clicked: InputFocus?, clickedAt: TimeInterval?,
                               now: TimeInterval, stillThere: InputFocus?) -> Bool {
-        guard let current, let clicked, let clickedAt, let stillThere else { return false }
-        return current.role == "AXWindow" && !current.editable
-            && clicked.editable && clicked.sameWindow(as: current)
-            && ownedBy(clicked, current.window) && ownedBy(stillThere, current.window)
-            && now >= clickedAt && now - clickedAt <= maxAge
-            && stillThere.editable && stillThere.enabled != false && sameField(stillThere, as: clicked)
+        refusal(current: current, clicked: clicked, clickedAt: clickedAt, now: now, stillThere: stillThere) == nil
+    }
+
+    /// Only a freshly verified identity can bridge a rebuild of an unnamed control. Compare
+    /// both native reads to the whole identity, without the usual frame rounding allowance.
+    static func matches(_ hit: InputFocus, clicked: InputFocus, verified: FieldIdentity?) -> Bool {
+        guard let verified else { return sameField(hit, as: clicked) }
+        guard verified.reaches(hit), verified.reaches(clicked) else { return false }
+        if !clicked.name.isEmpty { return sameField(hit, as: clicked) }
+        guard hit.name.isEmpty, let frame = verified.frame,
+              !frame.cgRect.isEmpty, clicked.sameWindow(as: hit) else { return false }
+        for field in [clicked, hit] {
+            guard field.enabled == true, field.editable, field.role == verified.role,
+                  setsCaret(action: .click, modifiers: [], target: field),
+                  field.frame == frame.cgRect, let node = field.node,
+                  FieldIdentity(node) == verified else { return false }
+        }
+        return true
+    }
+
+    static func refusal(current: InputFocus?, clicked: InputFocus?, clickedAt: TimeInterval?,
+                        now: TimeInterval, stillThere: InputFocus?, verified: FieldIdentity? = nil) -> String? {
+        guard let current, current.role == "AXWindow", !current.editable else { return "focus is not the window" }
+        guard let clicked, clicked.editable, let clickedAt else { return "no eligible field click" }
+        guard now >= clickedAt, now - clickedAt <= maxAge else { return "field click expired" }
+        guard let stillThere else { return "click point unreadable" }
+        guard clicked.sameWindow(as: current), ownedBy(clicked, current.window),
+              ownedBy(stillThere, current.window) else { return "field window changed or unknown" }
+        guard stillThere.editable, stillThere.enabled != false else { return "click point no longer editable" }
+        guard matches(stillThere, clicked: clicked, verified: verified) else {
+            return verified == nil ? "clicked field not the same element" : "verified click identity mismatch"
+        }
+        return nil
     }
 
     /// Cmd+A keeps the caret in the field (select its text, then type over it); any other key
@@ -312,16 +346,21 @@ public final class ClickedCaret: @unchecked Sendable {
     /// The takeover latch's count of physical key presses and clicks when the field was clicked.
     public let inputs: Int
 
-    public init(point: CGPoint, field: InputFocus, inputs: Int) {
+    private let allowRebuild: Bool
+
+    public init(point: CGPoint, field: InputFocus, inputs: Int, allowRebuild: Bool = true) {
+        self.allowRebuild = allowRebuild
         self.point = point
         self.field = field
         self.inputs = inputs
     }
 
     /// The clicked field is still the one under the point, in the same window, still enabled.
-    public func holds(_ hit: InputFocus?) -> Bool {
+    public func holds(_ hit: InputFocus?, verified: FieldIdentity? = nil) -> Bool {
         guard let hit, hit.editable, hit.enabled != false, let own = field.ownWindow else { return false }
-        return UnreportedFieldFocus.ownedBy(hit, own) && UnreportedFieldFocus.sameField(hit, as: field)
+        guard allowRebuild || UnreportedFieldFocus.sameField(hit, as: field) else { return false }
+        return UnreportedFieldFocus.ownedBy(hit, own)
+            && UnreportedFieldFocus.matches(hit, clicked: field, verified: verified)
     }
 }
 
@@ -365,8 +404,80 @@ extension SystemInputProbe {
               let window = AXRead.element(app, kAXFocusedWindowAttribute) ?? AXRead.element(field, kAXWindowAttribute)
                 ?? (Self.menuRoles.contains(role) ? AXRead.element(app, kAXMainWindowAttribute) : nil)
                 ?? Self.owningWindow(of: field, in: app) else { return nil }
+        let (verdict, webAreas, recordable) = judge(field, role: role, at: point, within: limit)
+        let windowRole = AXValueText.string(AXRead.value(window, kAXRoleAttribute)) ?? ""
+        let windowSubrole = AXValueText.string(AXRead.value(window, kAXSubroleAttribute)) ?? ""
+        return InputFocus(pid: pid, window: window, field: field, recordable: recordable,
+                          name: verdict.name, nameParts: verdict.nameParts,
+                          words: verdict.words, judgedRole: verdict.role == role ? nil : verdict.role,
+                          control: verdict.control, controlParts: verdict.controlParts, controlRole: verdict.controlRole,
+                          role: role, windowTitle: AXValueText.string(AXRead.value(window, kAXTitleAttribute)) ?? "",
+                          inWebArea: webAreas > 0, nestedWebArea: webAreas > 1,
+                          bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "",
+                          editable: Self.isEditable(field, role: role), frame: Self.frame(of: field),
+                          inDialog: windowRole == "AXSheet" || ["AXDialog", "AXSystemDialog"].contains(windowSubrole),
+                          inferredOwner: inferred, ownWindow: point == nil ? nil : Self.windowAncestor(of: field),
+                          enabled: AXRead.value(field, kAXEnabledAttribute) as? Bool,
+                          parent: role == "AXTextField" ? AXRead.element(field, kAXParentAttribute) : nil,
+                          node: LiveAXElement(ref: field).identity(),
+                          spinBoxField: role == "AXIncrementor" ? Self.spinBoxField(of: field) : nil)
+    }
+
+    /// `DropText` for static text at a drop point (`DropTextProof`), read within `limit` on its own
+    /// deadline: a takeover, the deadline, or any read that fails leaves the facts incomplete
+    /// (`gap`), which the release rule refuses.
+    public func dropText(_ drop: InputFocus, at point: CGPoint, within limit: Duration) -> DropText? {
+        guard drop.role == "AXStaticText", CFGetTypeID(drop.field) == AXUIElementGetTypeID() else { return nil }
+        let start = ContinuousClock.now
+        let deadline = start + limit
+        let own = drop.ownWindow.flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+        // The observation walker's screens, so the proof skips Qt's off-screen docks as it does.
+        let proof = DropTextProof(tree: LiveDropTextTree(deadline: deadline), point: point,
+                                  screens: AXInspector.screenFrames()) { [latch] in
+            if latch.abort != nil { return "takeover" }
+            if Task.isCancelled { return "cancelled" }
+            return ContinuousClock.now >= deadline ? "budget" : nil
+        }
+        var facts = proof.run(text: drop.field as! AXUIElement, ownWindow: own)
+        let elapsed = (ContinuousClock.now - start).components
+        facts.elapsedMs = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+        return facts
+    }
+
+    public func releaseCheck(at point: CGPoint, expected: InputFocus, approved: Bool) -> ReleaseCheck {
+        let budget = AXWalkBudget(until: .now + .milliseconds(Drag.probeMs))
+        return AXWalkBudget.$current.withValue(budget) {
+            let result = checkDrop(at: point, expected: expected, approved: approved)
+            if case .safe = result, AXWalkBudget.incomplete { return .unknown }
+            return result
+        }
+    }
+
+    private func checkDrop(at point: CGPoint, expected: InputFocus, approved: Bool) -> ReleaseCheck {
+        // Ordinary focus reads hide hits outside the frontmost app. Check the raw
+        // owner first, before a slow or unavailable attribute can hide a takeover.
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.15)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+              let hit, let pid = AXRead.pid(hit) else { return .unknown }
+        guard pid == expected.pid else { return .refused(.focusChanged) }
+        guard let window = Self.windowAncestor(of: hit) else { return .unknown }
+        guard CFEqual(window, expected.ownWindow ?? expected.window) else { return .refused(.focusChanged) }
+        guard let role = AXValueText.string(AXRead.value(hit, kAXRoleAttribute)), !role.isEmpty else { return .unknown }
+        let (verdict, _, _) = judge(hit, role: role, at: point, within: Self.walkLimit)
+        let now = InputFocus(pid: pid, window: expected.window, field: hit, recordable: false,
+                             name: verdict.name, nameParts: verdict.nameParts, words: verdict.words,
+                             judgedRole: verdict.role, control: verdict.control, controlParts: verdict.controlParts,
+                             controlRole: verdict.controlRole, role: role, ownWindow: window)
+        return Drag.dropRefusal(now, expected: expected, approved: approved).map(ReleaseCheck.refused) ?? .safe
+    }
+
+    private func judge(_ field: AXUIElement, role: String, at point: CGPoint?,
+                       within limit: Duration) -> (RecordedTarget.Judgement, Int, Bool) {
         var subrole: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subrole)
+        AXWalkBudget.structural(status)
         let known = status == .success || status == .attributeUnsupported || status == .noValue
         var secure = role == "AXSecureTextField" || AXValueText.string(subrole) == "AXSecureTextField"
         let webAreas = Self.webAreaCount(above: field)
@@ -396,22 +507,7 @@ extension SystemInputProbe {
             || lineage?.contains(where: { RecordedTarget.isSecure(role: $0.role, subrole: $0.subrole) }) == true {
             secure = true
         }
-        let windowRole = AXValueText.string(AXRead.value(window, kAXRoleAttribute)) ?? ""
-        let windowSubrole = AXValueText.string(AXRead.value(window, kAXSubroleAttribute)) ?? ""
-        return InputFocus(pid: pid, window: window, field: field, recordable: known && !secure && !IsSecureEventInputEnabled(),
-                          name: verdict.name, nameParts: verdict.nameParts,
-                          words: verdict.words, judgedRole: verdict.role == role ? nil : verdict.role,
-                          control: verdict.control, controlParts: verdict.controlParts, controlRole: verdict.controlRole,
-                          role: role, windowTitle: AXValueText.string(AXRead.value(window, kAXTitleAttribute)) ?? "",
-                          inWebArea: webAreas > 0, nestedWebArea: webAreas > 1,
-                          bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "",
-                          editable: Self.isEditable(field, role: role), frame: Self.frame(of: field),
-                          inDialog: windowRole == "AXSheet" || ["AXDialog", "AXSystemDialog"].contains(windowSubrole),
-                          inferredOwner: inferred, ownWindow: point == nil ? nil : Self.windowAncestor(of: field),
-                          enabled: AXRead.value(field, kAXEnabledAttribute) as? Bool,
-                          parent: role == "AXTextField" ? AXRead.element(field, kAXParentAttribute) : nil,
-                          node: LiveAXElement(ref: field).identity(),
-                          spinBoxField: role == "AXIncrementor" ? Self.spinBoxField(of: field) : nil)
+        return (verdict, webAreas, known && !secure && !IsSecureEventInputEnabled())
     }
 
     /// What Chrome's hit test may answer with in place of the element at the point: the page, a
@@ -553,9 +649,16 @@ extension SystemInputProbe {
 
     static let menuRoles: Set<String> = ["AXMenuItem", "AXMenuBarItem", "AXMenu", "AXMenuBar"]
 
+    static let activation = FrontmostTracker()
+    static var fallbackPID: pid_t? { activation.pid }
+
+    @MainActor
+    static var frontmostPID: pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+
     static func frontmostApplication() -> AXUIElement? {
-        guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
-        let app = AXUIElementCreateApplication(front.processIdentifier)
+        let pid = Thread.isMainThread ? MainActor.assumeIsolated { frontmostPID } : fallbackPID
+        guard let pid else { return nil }
+        let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
         return app
     }
@@ -608,6 +711,7 @@ extension SystemInputProbe {
                 let title = AXValueText.string(AXRead.value(current, kAXTitleAttribute)) ?? ""
                 guard MenuMatch.matches(title: title, label: label) else { return false }
                 if let enabled = AXRead.value(current, kAXEnabledAttribute) as? Bool, !enabled { return false }
+                guard !Task.isCancelled, latch.abort == nil else { return false }
                 return AXUIElementPerformAction(current, kAXPressAction as CFString) == .success
             }
             node = AXRead.element(current, kAXParentAttribute)
@@ -788,4 +892,10 @@ public final class TakeoverLatch: @unchecked Sendable {
     public func input() { lock.withLock { physicalInputs += 1 } }
     public var inputs: Int { lock.withLock { physicalInputs } }
     public var abort: AbortReason? { lock.withLock { reason } }
+}
+
+final class FrontmostTracker: Sendable {
+    private let value = Mutex<pid_t?>(nil)
+    var pid: pid_t? { value.withLock { $0 } }
+    func update(_ pid: pid_t?) { value.withLock { $0 = pid } }
 }

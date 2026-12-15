@@ -1,0 +1,60 @@
+{
+  "name": "board",
+  "title": "Production board",
+  "page_title": "Production board",
+  "accent": "#147564",
+  "task_id": "sandbox_board_move_card",
+  "prompt": "Drag the Rough cut card from Editing to Review, enter {reviewer} as Reviewer and save the board.",
+  "parameters": { "reviewer": "Mina" },
+  "viewport": { "w": 1200, "h": 800 },
+  "target_ids": ["rough-cut", "review", "reviewer", "save-board"],
+  "steps": [
+    { "action": "drag", "target": "rough-cut", "to_target": "review", "label": "Rough cut to Review" },
+    { "action": "click", "target": "reviewer", "label": "Reviewer" },
+    { "action": "type", "text": "{reviewer}", "label": "Type reviewer" },
+    { "action": "click", "target": "save-board", "label": "Save board" }
+  ],
+  "initial_state": { "column": "Editing", "reviewer": "", "saved": false },
+  "expected_state": { "column": "Review", "reviewer": "{reviewer}", "saved": true },
+  "regions": [
+    { "key": "header", "style": "header", "frame": { "x": 0, "y": 0, "w": 1200, "h": 64 } },
+    { "key": "editing", "label": "Editing", "frame": { "x": 48, "y": 120, "w": 530, "h": 350 },
+      "moved_frame": { "x": 620, "y": 120, "w": 530, "h": 350 } },
+    { "key": "queue", "label": "Review", "frame": { "x": 620, "y": 120, "w": 530, "h": 350 },
+      "moved_frame": { "x": 48, "y": 120, "w": 530, "h": 350 } }
+  ],
+  "texts": [
+    { "key": "heading", "region": "header", "style": "heading", "text": "Post-production",
+      "frame": { "x": 48, "y": 14, "w": 600, "h": 36 } },
+    { "key": "moved", "region": "queue", "style": "status", "text": "Rough cut in Review",
+      "visible_when": { "column": "Review" }, "frame": { "x": 680, "y": 340, "w": 360, "h": 32 },
+      "moved_frame": { "x": 108, "y": 340, "w": 360, "h": 32 } },
+    { "key": "saved", "style": "status", "text": "Board saved", "visible_when": { "saved": true },
+      "frame": { "x": 48, "y": 690, "w": 360, "h": 32 } }
+  ],
+  "elements": [
+    { "id": "rough-cut", "kind": "button", "label": "Rough cut", "renamed_label": "Rough cut card",
+      "region": "editing", "visible_when": { "column": "Editing" },
+      "frame": { "x": 100, "y": 200, "w": 420, "h": 80 },
+      "moved_frame": { "x": 672, "y": 200, "w": 420, "h": 80 } },
+    { "id": "review", "kind": "button", "label": "Review", "renamed_label": "Review queue",
+      "region": "queue", "on_drop": { "from": "rough-cut", "set": { "column": "Review" } },
+      "frame": { "x": 672, "y": 200, "w": 420, "h": 100 },
+      "moved_frame": { "x": 100, "y": 200, "w": 420, "h": 100 } },
+    { "id": "reviewer", "kind": "text", "label": "Reviewer", "renamed_label": "Assigned reviewer",
+      "bind": "reviewer", "frame": { "x": 48, "y": 550, "w": 400, "h": 44 },
+      "moved_frame": { "x": 750, "y": 550, "w": 400, "h": 44 } },
+    { "id": "save-board", "kind": "button", "label": "Save board", "renamed_label": "Save board changes",
+      "on_click": { "set": { "saved": true }, "beacon": true },
+      "frame": { "x": 920, "y": 550, "w": 230, "h": 44 },
+      "moved_frame": { "x": 48, "y": 550, "w": 230, "h": 44 } }
+  ],
+  "popup": {
+    "id": "board-dialog", "title": "Board updated", "body": "The latest edits are ready.",
+    "trigger": "on_load", "frame": { "x": 400, "y": 300, "w": 400, "h": 180 },
+    "buttons": [
+      { "id": "continue", "label": "Continue", "dismiss": true,
+        "frame": { "x": 640, "y": 416, "w": 136, "h": 40 } }
+    ]
+  }
+}

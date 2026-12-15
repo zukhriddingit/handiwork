@@ -3,11 +3,15 @@
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 import time
+from collections import deque
 from dataclasses import replace
 from uuid import uuid4
+
+import numpy as np
 
 from handiwork_core.compiler.skill_compiler import (
     CLICK_ACTIONS,
@@ -15,6 +19,7 @@ from handiwork_core.compiler.skill_compiler import (
     POINTER_CONTROLS,
     TEXT_INPUTS,
     TOGGLES,
+    SelectedField,
     Trace,
     ancestor_ids,
     bind_parameters,
@@ -30,22 +35,27 @@ from handiwork_core.compiler.skill_compiler import (
     learned_pointer,
     named_by_identifier,
     owner_state,
+    preceding_field,
     reads,
     screen_state,
     search_field_context,
     selector_for,
     single_line_holds,
+    text_area_word,
     text_offset,
     toggle_state,
     typing_recipient,
     whole_field_selector,
 )
 from handiwork_core.compiler.skill_executor import (
+    ELEMENT_KEYS,
     FieldValueMismatch,
     MissingPostcondition,
     SkillExecutor,
     ToggleStateMismatch,
+    dialog_owner,
     dialogs,
+    final_press_matches,
     match_ax,
     pixels_changed,
     reads_label,
@@ -53,6 +63,27 @@ from handiwork_core.compiler.skill_executor import (
     unchanged,
 )
 from handiwork_core.contracts import CoreError, RunResult
+from handiwork_core.dialog_progress import DialogProgress
+from handiwork_core.grounding.drag_landing import (
+    MIN_CHANNEL_CHANGE,
+    comparable_images,
+    dragged_subject,
+    image_xy,
+    measure_landing,
+    same_capture_geometry,
+)
+from handiwork_core.grounding.gesture_structure import (
+    LEGACY_DIFF_MAX,
+    RIM_CHROMA,
+    fits_ring,
+    inside_corner,
+    locate_edge,
+    matching_edge,
+    pulse_ring,
+    rim_chroma,
+    ring_context_matches,
+)
+from handiwork_core.grounding.hover_reveal import hover_reveal, resolve_marks
 from handiwork_core.grounding.hybrid_grounder import (
     DELETE_KEYS,
     INTERACTIVE,
@@ -62,8 +93,15 @@ from handiwork_core.grounding.hybrid_grounder import (
     ancestors,
     canonical_key,
     center,
+    complete_tree,
     consent_choice,
+    decode_image,
+    drag_hit,
+    drag_visible,
     element_at,
+    field_entry,
+    field_replacement,
+    holds_point,
     keyboard_field,
     label_text,
     least_sharing,
@@ -72,12 +110,16 @@ from handiwork_core.grounding.hybrid_grounder import (
     move_for,
     nodes,
     picks_accept,
+    pixels,
     presses_return,
+    risk_for,
+    selects_all,
     table,
     types_return,
     visible_nodes,
 )
 from handiwork_core.grounding.prompting import render_request
+from handiwork_core.ipc import Session
 from handiwork_core.mood import element_names
 from handiwork_core.observation import WEB_APPS, named, normalized, sparse, web_browser
 
@@ -154,6 +196,26 @@ KEY_INTO_FIELD_NOTE = (
     "the app's shortcut. To use the shortcut, first move focus out of the field (click what the "
     "command acts on), or choose the command from the app's menu"
 )
+VISUAL_SETTLE_S = 2.5
+VISUAL_SAMPLE_S = 0.27
+# Two identical early captures can both show a blank thumbnail. After a drag,
+# sample across delayed redraws and the dwell that reveals a tooltip.
+# hw-weekly-8: the final thumbnail appeared ~2.9 s after the drag ACK.
+DRAG_REDRAW_S = 3.25
+# The effect check after a drag (round 29, G8) reads the AX values and the item's outline below
+# the thumbnails, never the late thumbnail the redraw deadline waits for. Round 30 (Gemini r29
+# block 2): it passes on a look before that deadline only after EFFECT_STEADY_READS complete,
+# equal readings in a row spanning EFFECT_STEADY_S, never at the ACK, and takes at most EFFECT_READS
+# looks before falling back to the settled look. Attempt 32's VM log: every trim and drop judged
+# this way showed its Total Duration change on the first look after the ACK (2 looks, 0.50 to
+# 0.56 s for the check), which the daemon sends 150 ms (settleDelay) after the release, and a look
+# took about 0.12 s with its judgement. A paint that lags the first look by up to 0.8 s, five
+# times that, is seen before a pass; the redraw deadline (DRAG_REDRAW_S) covers the rest.
+EFFECT_READS = 6
+EFFECT_STEADY_READS = 3
+EFFECT_STEADY_S = 0.8
+# Looks are spaced so that three span EFFECT_STEADY_S, with 20 ms for the daemon's jitter.
+EFFECT_SPACING_S = EFFECT_STEADY_S / (EFFECT_STEADY_READS - 1) + 0.02
 POSTCONDITION_WAIT_S = 1.5  # seconds a replayed step waits for its postcondition text
 VALUE_CAP = 200  # the daemon sends at most this many characters of a field's value
 # The daemon shows an autopilot plan for 0.4 s (ConfirmationPolicy.autopilotDelay). A plan still on
@@ -232,7 +294,7 @@ def the_element(obs, node, key):
     replacement editor at the same place or under the same ancestors cannot be told from the field
     itself moving (Codex, eleventh to fourteenth rounds). A field that moves or is re-rendered
     under renamed wrappers while the keys arrive fails the check instead."""
-    if node is None:
+    if node is None or not complete_tree(obs):
         return None
     same = [
         n
@@ -260,6 +322,49 @@ def window_of(obs):
 BEHIND_READS = 3  # tree reads before a click by its point that the model's look does not name
 BEHIND_STEP_S = 0.3
 HOLDS_PER_STEP = 2  # clicks held at one step for a look again; a third look behind ends the run
+# Refusals of one step that change nothing the user did: the model looks again (HOLDS_PER_STEP).
+REFUSALS = {
+    "GESTURE_CHANGED": "The target changed before dispatch. No action ran. Locate it again.",
+    "DROP_REFUSED": (
+        "The drag's release could not be verified, so it was cancelled and released at its grip. "
+        "Nothing was dropped. Look again before retrying."
+    ),
+}
+
+
+def refusal_note(code, step, target, landing=None):
+    """What the model is told after a refused step (attempt 30 s13). A refused gesture sent no
+    input at all, so it says that plainly. When the refused drag gripped the handle a measured
+    drag left behind, it says where that handle still is and to reveal it there again: the
+    learner, told only to "locate it again", hovered eight times at the clip's original corner,
+    where nothing was left to reveal. Round 29 (Gemini r28): the caller passes a landing only when
+    the refreshed look is still the view it was measured in, and only a hover-revealed mark is
+    to be hovered again; a visible edge or a clip is gripped where it is."""
+    note = REFUSALS[code]
+    if code != "GESTURE_CHANGED":
+        return note
+    note = (
+        "The target changed before dispatch, so the step was refused. "
+        "No action ran: nothing was pressed and nothing changed."
+    )
+    if (
+        step.get("action") == "drag" and landing is not None and landing.mark_point is not None
+        and landing.near_landing(target)
+    ):
+        where = image_xy(landing.frame, landing.mark_point)
+        if landing.visible_edge or landing.item:
+            subject = "the clip you dragged" if landing.item else "the edge you dragged"
+            advice = "Grip it there; it shows without a hover."
+        else:
+            subject = landing.dragged if landing.named else "the handle you dragged"
+            advice = "Hover there again, then grip the revealed mark."
+        return (
+            f"{note} {subject[0].upper()}{subject[1:]} is still where it landed, near {where} "
+            f"(full-window x,y fractions). {advice}"
+        )
+    return f"{note} Locate it again."
+
+
 LISTED_AGAIN = (
     "click not sent: the list of controls was behind the screenshot and has been read again; choose "
     "from the controls listed now"
@@ -317,6 +422,306 @@ def point_state(obs, x, y):
         hit.get("identifier"),
     )
     return controls_at(obs, x, y), key
+
+
+def gesture_patch_matches(start, end, *, revealed, drop):
+    """Allow local rendering noise without following a mark to a different position."""
+    if not start.width or not start.height:
+        return False
+    a, b = (np.asarray(image, dtype=np.int16) for image in (start, end))
+    within = np.abs(a - b).max(axis=2) <= MIN_CHANNEL_CHANGE
+    if not revealed and not drop:
+        return within.all()
+    if within.mean() >= 0.85:
+        return True
+    if not revealed:
+        return False
+
+    # Antialiased edges can shift a pixel while a handle glows. Require coverage
+    # both ways so a vanished mark or a newly filled box cannot match its background.
+    def coverage(source, reference):
+        padded = np.pad(reference, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        nearby = np.lib.stride_tricks.sliding_window_view(padded, (3, 3), axis=(0, 1))
+        delta = np.abs(source[:, :, :, None, None] - nearby)
+        return (delta.max(axis=2).min(axis=(2, 3)) <= MIN_CHANNEL_CHANGE).mean()
+
+    return coverage(a, b) >= 0.85 and coverage(b, a) >= 0.85
+
+
+def same_hover_view(before, after):
+    return (
+        complete_tree(before) and complete_tree(after)
+        and same_capture_geometry(before, after)
+        and all(before.get(k) == after.get(k) for k in ("window_title", "page_origin"))
+        and dialogs(before) == dialogs(after)
+    )
+
+
+def pulsing_grip(start, end, frame, point):
+    """Verify the approved press in place, even between sampled pulse phases."""
+    return pulsing_rings(start, end, frame, point) is not None
+
+
+def pulsing_rings(start, end, frame, point):
+    """`pulsing_grip`'s rings, fitted on `start` and on `end`, when it holds; else None. Callers
+    that read the rings again take these (Gemini r29 nit: `revealed_ring_holds` fitted twice)."""
+    aim = point.x, point.y
+    prior, other = pulse_ring(start, frame, aim), pulse_ring(end, frame, aim)
+    # The broad fit snaps the aim's x once to the window's half-point grid,
+    # the narrow fit keeps the aim's own grid. Move narrow centres by that
+    # same constant, never by rounding each one: at a quarter-point aim,
+    # half-to-even rounding would stretch or shrink their spacing.
+    aim_x = aim[0] - frame["x"]
+    shift = round(aim_x * 2) / 2 - aim_x
+
+    def on_grid(box):
+        x, y = center(box)
+        x -= frame["x"]
+        if abs(x * 2 - round(x * 2)) > 1e-6:
+            # Snap away float noise; the shifted value is already on the grid.
+            x = round((x + shift) * 2) / 2
+        return x, y - frame["y"]
+
+    holds = (
+        prior is not None and other is not None
+        and fits_ring(other, (prior["w"], prior["h"]))
+        and fits_ring(prior, (other["w"], other["h"]))
+        and math.dist(center(prior), aim) <= 2
+        and math.dist(center(other), aim) <= 2
+        # Absorb float noise only: the next grid distance up is 1.118 pt.
+        and math.dist(on_grid(other), on_grid(prior)) <= 1 + 1e-6
+        and ring_context_matches(start, end, frame, aim)
+    )
+    return (prior, other) if holds else None
+
+
+def revealed_ring_holds(point, start, end, frame):
+    """Attempt 30 s13: a grip on the ring a hover revealed is checked by fitting the ring, never by
+    its raw pixels. The handle pulses at a still pointer, so the approved and the fresh look can
+    hold different phases of it (12 and 17 pt there), and the pixel patch refused a press on the
+    very ring the hover showed. The ring must still be there, at the approved centre within the
+    fit's grid, in the same pulse band, with the grip core and its surroundings unchanged; a ring
+    that is gone, moved or resized, or a reveal that is no ring's diff box, still refuses. Round 29
+    (Gemini r28): the ring fitted on each look must be one the reveal box's ring could show
+    (`fits_ring(..., legacy=True)`: the hw-weekly-7 15.2 x 12.8 box holds a 12 and a 17 pt phase),
+    and the rim keeps its colour (`rim_chroma`: a ring recoloured at the same luminance refuses)."""
+    box = point.reveal_box
+    if not (box and max(box["w"], box["h"]) <= LEGACY_DIFF_MAX and holds_point(box, point.x, point.y)):
+        return False
+    rings = pulsing_rings(start, end, frame, point)
+    if rings is None:
+        return False
+    if not all(fits_ring(ring, (box["w"], box["h"]), legacy=True) for ring in rings):
+        return False
+    first, second = (rim_chroma(image, frame, ring) for image, ring in zip((start, end), rings, strict=True))
+    return first is not None and second is not None and np.abs(first - second).max() <= RIM_CHROMA
+
+
+def hover_changed(entry, sample):
+    """Start the dwell on local paint, ignoring unrelated redraws and JPEG noise."""
+    baseline = entry.hover_baseline or entry.observation
+    pair = comparable_images(baseline, sample, entry.target)
+    if not pair:
+        return False
+    start, end, frame = pair
+    x, y = entry.target.x, entry.target.y
+    bounds = (*pixels(frame, start.size, x - 16, y - 16), *pixels(frame, start.size, x + 16, y + 16))
+    a, b = (np.asarray(view.crop(bounds), dtype=np.int16) for view in (start, end))
+    return (np.abs(a - b).max(axis=2) > MIN_CHANNEL_CHANGE).sum() >= 12
+
+
+def known_hover_phase(hover_samples, point, fresh, start, end, frame, approved, details=None):
+    """hw-weekly-7 s12: a revealed handle pulses continuously at a stationary pointer."""
+    def reject(reason):
+        if details is not None:
+            details["hover_failure"] = reason
+        return False
+
+    hover, samples = hover_samples
+    if not same_hover_view(hover.observation, fresh):
+        return reject("hover_view_changed")
+    if not samples:
+        return reject("no_samples")
+    sx, sy = start.width / frame["w"], start.height / frame["h"]
+    # The approved grip itself must still match, even if the rim has grown or shrunk.
+    x, y = point.x - frame["x"], point.y - frame["y"]
+    core = ((x - 1.5) * sx, (y - 1.5) * sy, (x + 1.5) * sx, (y + 1.5) * sy)
+    if not gesture_patch_matches(start.crop(core), end.crop(core), revealed=False, drop=False):
+        return reject("core_changed")
+    # Round 29 (Gemini r28 nit 3): the pulsing-grip shortcut that stood here is gone. Every ring
+    # it passed now meets `revealed_ring_holds` first, which also fits the reveal box and the rim's
+    # colour; kept, it passed a ring those refuse. A phase is known here only from this hover.
+    reveal = hover_reveal(hover.observation, fresh, hover.target, calibrate=False)
+    box = point.reveal_box
+    other = reveal and reveal.match(point, (box["w"], box["h"]))
+    if not other or not holds_point(other, point.x, point.y):
+        return reject("missing_or_displaced")
+    # Both dimensions must change in the same direction around the same grip.
+    dw, dh = other["w"] - box["w"], other["h"] - box["h"]
+    if dw * dh <= 0 or any(abs(a - b) > 2 for a, b in zip(center(box), center(other), strict=True)):
+        return reject("shape_or_center_changed")
+    # Compare the union in place against frames actually seen during this hover.
+    # Never shift the approved point or accept a new appearance by resizing it.
+    bounds = (
+        (min(box["x"], other["x"]) - frame["x"]) * sx,
+        (min(box["y"], other["y"]) - frame["y"]) * sy,
+        (max(box["x"] + box["w"], other["x"] + other["w"]) - frame["x"]) * sx,
+        (max(box["y"] + box["h"], other["y"] + other["h"]) - frame["y"]) * sy,
+    )
+    patch = end.crop(bounds)
+    for sample in samples:
+        if not same_hover_view(sample, fresh):
+            continue
+        prior = decode_image(sample.get("window_b64"))
+        if prior and prior.size == end.size and gesture_patch_matches(
+            prior.crop(approved), end.crop(approved), revealed=True, drop=False
+        ) and gesture_patch_matches(prior.crop(bounds), patch, revealed=True, drop=False):
+            return True
+    return reject("no_matching_sample")
+
+
+def gesture_bounds(point, image, frame):
+    box = point.reveal_box or dict(x=point.x - 1.5, y=point.y - 1.5, w=3, h=3)
+    sx, sy = image.width / frame["w"], image.height / frame["h"]
+    left, top = (box["x"] - frame["x"]) * sx, (box["y"] - frame["y"]) * sy
+    return left, top, left + box["w"] * sx, top + box["h"] * sy
+
+
+def dump_rejected_gesture(folder, entry, fresh, reason, details):
+    """Opt-in, window pixels only. Never serialize a step, AX, prompt or cursor capture."""
+    try:
+        os.makedirs(folder, exist_ok=True)
+        stem = os.path.join(folder, "gesture-" + uuid4().hex)
+        point = entry.target.drop if reason.startswith("drop.") else entry.target
+        record = dict(step_id=entry.action["step_id"], reason=reason, point=[point.x, point.y], **details)
+        for name, obs in (("approved", entry.observation), ("fresh", fresh)):
+            frame = obs.get("window_frame")
+            image = decode_image(obs.get("window_b64"))
+            if not frame or image is None or not holds_point(frame, point.x, point.y):
+                record[name] = None
+                continue
+            bounds = gesture_bounds(point, image, frame)
+            x, y, right, bottom = map(round, bounds)
+            # Include a little context around the exact comparison rectangle.
+            crop = (
+                max(0, x - 16), max(0, y - 16), min(image.width, right + 16), min(image.height, bottom + 16)
+            )
+            path = f"{stem}-{name}.png"
+            image.crop(crop).save(path)
+            record[name] = dict(file=os.path.basename(path), bounds_px=bounds, crop_px=crop, frame=frame)
+        with open(stem + ".json", "w", encoding="utf-8") as file:
+            json.dump(record, file)
+    except (OSError, TypeError, ValueError, KeyError, ZeroDivisionError):
+        pass  # Diagnostics must never change the refusal.
+
+
+def gesture_change(before, fresh, target, *, to_offset=None, hover_samples=None, details=None):
+    """Recheck the approved points in place. A reveal cannot move after approval."""
+    for key in ("bundle_id", "window_title", "window_frame", "window_number", "page_origin"):
+        if before.get(key) != fresh.get(key):
+            return key
+    if not complete_tree(fresh) or not complete_tree(before):
+        return "ax_missing"
+    if dialogs(before) != dialogs(fresh):
+        return "dialogs"
+    pair = comparable_images(before, fresh) if before.get("window_b64") else None
+    for endpoint, point in (("grip", target), ("drop", target.drop)):
+        if not point:
+            continue
+        x, y = point.x, point.y
+        old, hit = drag_hit(before, x, y), drag_hit(fresh, x, y)
+        if point_state(before, x, y) != point_state(fresh, x, y) or not final_press_matches(
+            point, fresh, old, hit
+        ):
+            return f"{endpoint}.ax_hit"
+        if old:
+            if old.get("frame") != hit.get("frame"):
+                return f"{endpoint}.ax_frame"
+            if ancestor_ids(old, before) != ancestor_ids(hit, fresh):
+                return f"{endpoint}.ax_ancestors"
+            if owner_state(before, old) != owner_state(fresh, hit):
+                return f"{endpoint}.owner_state"
+        # The grip has already passed. A displacement or an independently verified
+        # AX destination does not also need stationary pixels under the release.
+        box = point.reveal_box
+        if point is target.drop and not box:
+            if hit or (to_offset and (x, y) == (target.x + to_offset["dx"], target.y + to_offset["dy"])):
+                continue
+        # AX-only replay may have no earlier picture. An image-only mark always needs one.
+        if not box and hit and (not pair or not holds_point(before["window_frame"], x, y)):
+            if before.get("window_b64") and not pair:
+                return f"{endpoint}.image_missing_or_resized"
+            continue
+        if not pair:
+            return f"{endpoint}.image_missing_or_resized"
+        start, end, frame = pair
+        bounds = gesture_bounds(point, start, frame)
+        if point.media_edge and point.ring_grip:
+            prior = matching_edge(start, frame, (x, y), point.media_edge)
+            if point.media_edge.get("interior") and "trimmed" in point.media_edge:
+                corner = locate_edge(fresh, (x, y), point.media_edge)
+            else:
+                corner = matching_edge(end, frame, (x, y), point.media_edge)
+            if (
+                not prior or not corner or math.dist(prior, corner) > 1
+                or not inside_corner((x, y), prior, point.media_edge)
+                or not inside_corner((x, y), corner, point.media_edge)
+            ):
+                return f"{endpoint}.edge_changed"
+        elif point.media_edge:
+            located = locate_edge(fresh, (x, y), point.media_edge)
+            if not located or math.dist(located, (x, y)) > 1:
+                return f"{endpoint}.edge_changed"
+            if point.media_edge.get("correction"):
+                # A thumbnail may finish painting under a measured grip. The
+                # actual stroke at grip height must remain in exactly the same place.
+                edge = frame["x"] + point.media_edge["edge"]
+                stroke = gesture_bounds(Target(edge, y), start, frame)
+                if not gesture_patch_matches(
+                    start.crop(stroke), end.crop(stroke), revealed=False, drop=False
+                ):
+                    return f"{endpoint}.edge_changed"
+                # Thumbnail edges can repaint, but the pixels under the
+                # actual press must also match, even several points inside.
+                px, py = pixels(frame, start.size, x, y)
+                grip = (px, py - 1, px + 1, py + 2)
+                if not gesture_patch_matches(start.crop(grip), end.crop(grip), revealed=False, drop=False):
+                    return f"{endpoint}.grip_changed"
+                continue
+        if point.ring_grip:
+            # A different pulse radius is fine, but the approved center must
+            # still be inside the same ring with the same core, in place.
+            other = pulse_ring(end, frame, (x, y))
+            learned = (point.media_edge or {}).get("ring_size", [box["w"], box["h"]])
+            core = gesture_bounds(Target(x, y), start, frame)
+            if (
+                not other or not fits_ring(other, learned, (point.media_edge or {}).get("ring_range"))
+                or (point.media_edge and not inside_corner(center(other), corner, point.media_edge))
+                or (point.media_edge and math.dist(center(other), point.media_edge.get("aim", corner)) > 2.5)
+                or math.dist(center(other), (x, y)) > 2
+                or (
+                    point.media_edge and point.media_edge.get("interior") and "trimmed" in point.media_edge
+                    and not ring_context_matches(start, end, frame, (x, y))
+                )
+                or not gesture_patch_matches(start.crop(core), end.crop(core), revealed=False, drop=False)
+            ):
+                return f"{endpoint}.ring_changed"
+            continue
+        if not gesture_patch_matches(
+            start.crop(bounds), end.crop(bounds), revealed=bool(point.reveal_box), drop=point is target.drop
+        ):
+            if point is target and revealed_ring_holds(point, start, end, frame):
+                continue
+            if point is target and point.reveal_box and hover_samples and known_hover_phase(
+                hover_samples, point, fresh, start, end, frame, bounds, details
+            ):
+                continue
+            return f"{endpoint}.pixel_patch"
+    return None
+
+
+def gesture_unchanged(before, fresh, target, *, to_offset=None):
+    return gesture_change(before, fresh, target, to_offset=to_offset) is None
 
 
 def consent_key(answer, chosen, obs):
@@ -444,6 +849,41 @@ def repeat_note(answer):
     )
 
 
+def landing_advisory(landing, answer, revealed_id=None):
+    """Hold a proposal once so the planner can reconsider a measured shortfall."""
+    held = "done" if answer["done"] else f"{answer['action'] or 'wait'} {answer.get('label') or ''}".strip()
+    where = "in the previous view."
+    correction = "hover the handle at its new position and drag again"
+    advice = "Cover the remaining difference plus the distance the control ignored."
+    if landing and landing.item:
+        return (
+            f"Not done yet. Held your proposal ({held}). {landing.describe()} "
+            "If the landing was intended, give the same answer again."
+        )
+    if landing:
+        where = f"at {image_xy(landing.frame, landing.release)} (full-window x,y fractions). "
+        if landing.visible_edge:
+            correction = "correct the visible edge directly"
+            where += f"{landing.edge_description()}."
+        elif revealed_id is not None:
+            landed = "It landed near" if landing.named else "Landed edge near"
+            where += f"{landed} {image_xy(landing.frame, landing.edge)}."
+            correction = f"grip the revealed mark [{revealed_id}] if it is the handle and drag again"
+        else:
+            where += f"{landing.edge_description()}."
+        where += f" {landing.ignored_motion()} {landing.ruler_note()}".rstrip()
+        if landing.suggested_release:
+            advice = landing.release_advice() if revealed_id is None else "Use the suggested release."
+    # A drag of a revealed mark is named, so the hold cannot be read as about another edge
+    # (attempt 28: a fade-handle hold was taken for the clip's trimmed end).
+    stopped = f"Your drag of {landing.dragged}" if landing and landing.named else "The last drag"
+    return (
+        f"Not done yet. Held your proposal ({held}). {stopped} stopped short of the release {where} "
+        f"If it set an amount and missed the target, {correction}. "
+        f"{advice} If the landing was intended, give the same answer again."
+    )
+
+
 def cycle_note(steps):
     """The history line after a step that starts the same cycle a third time."""
 
@@ -507,6 +947,14 @@ def leaves_app(answer):
 MODIFIER_NAMES = {"command": "cmd", "meta": "cmd", "⌘": "cmd", "alt": "option", "opt": "option"}
 
 
+def bare_key(answer):
+    mods = {MODIFIER_NAMES.get(m.casefold(), m.casefold()) for m in answer.get("modifiers") or []}
+    key = canonical_key(answer.get("key")) or ""
+    return answer.get("action") == "hotkey" and not mods - {"shift"} and (
+        key.casefold() == "space" or (len(key) == 1 and key.isprintable() and not key.isspace())
+    )
+
+
 def key_into_field(answer, obs, clicked=None):
     """(key, field) for a key with no modifier but Shift that the focused text input would take as
     text instead of passing it to a shortcut, else None. `clicked` is the text field the last click
@@ -522,8 +970,7 @@ def key_into_field(answer, obs, clicked=None):
         return None
     mods = {MODIFIER_NAMES.get(m.casefold(), m.casefold()) for m in answer.get("modifiers") or []}
     key = canonical_key(answer.get("key")) or ""  # a literal " " is Space (Codex)
-    text_key = key.casefold() == "space" or (len(key) == 1 and key.isprintable() and not key.isspace())
-    if mods - {"shift"} or not text_key:
+    if not bare_key(answer):
         return None
     field = keyboard_field(obs) or clicked_caret(clicked, obs)
     if field is None:
@@ -563,6 +1010,14 @@ def verified_field(field, raw):
     return {k: same.get(k) for k in FIELD_IDENTITY}
 
 
+def click_identity(click, obs, raw):
+    """Exact raw identity under the click, independent of AX numbering. Any
+    competing focus, duplicate, disabled field or incomplete tree voids proof.
+    """
+    field = preceding_field(click, obs, strict=True)
+    return verified_field(field, raw) if field else None
+
+
 def field_identity_now(obs, clicked=None):
     """The field keys go to now: its window, role, identifier and place (two unnamed fields differ)."""
     field = keyboard_field(obs) or clicked_caret(clicked, obs) or {}
@@ -593,7 +1048,11 @@ def screen_still(before, after):
 def clicked_caret(clicked, obs):
     """The clicked text field, still in place in the same window, when nothing but a window reports
     focus."""
-    if not clicked or any(n.get("focused") and n.get("role") != "AXWindow" for n in nodes(obs)):
+    if (
+        not clicked
+        or not complete_tree(obs)
+        or any(n.get("focused") and n.get("role") != "AXWindow" for n in nodes(obs))
+    ):
         return None
     if clicked.get("window_title") not in (None, obs.get("window_title")):
         return None  # another window's field at the same place (Codex)
@@ -621,7 +1080,8 @@ def clean_action(answer):
         action = out["action"] = "hotkey"
     if action != "hotkey":
         out["key"] = None
-        out["modifiers"] = []
+        if action != "drag":
+            out["modifiers"] = []
     else:
         # "\r" or "\n" as a key is Return, " " is Space: the safety checks know keys by name.
         out["key"] = canonical_key(out.get("key"))
@@ -667,9 +1127,24 @@ class Run:
         self.dispatched = False
         self.fresh = False
         self.tree_checked = False
+        self.redraw_until = 0.0
+        self.hover_samples = None
+        # (step_id, look): the capture a drag was approved and pressed on (capture_gesture_start),
+        # the look its effect is measured from (round 29: the look before a drag could lack an image).
+        self.press_look = None
+        # Per-step core time for the event log (round 29, G8): when the last step row ended, and
+        # how long the plans shown since then waited for confirmation.
+        self.row_mark = time.monotonic()
+        self.gap_preview_ms = 0.0
+        self.in_row = False
         # The text field the last click landed on, while no step since may have moved the caret:
         # Qt Quick fields take the caret but never report focus (UnreportedFieldFocus).
         self.caret_field = None
+        # The next attempt can use the click. One successful select-all
+        # transfers that evidence to the immediately following type only.
+        self.last_click = None
+        # Separate from the risk exemption: only select-all preserves identity proof.
+        self.field_proof = None
         self.compiled_estimate = None
         self.memory = []
         self.pending_stuck = None
@@ -687,6 +1162,7 @@ class Run:
             total_latency_ms=0.0,
             heals=0,
             healed_automatically=False,
+            heals_saved=0,
         )
         self.result = dict(
             run_id=str(uuid4()) if options.get("run_id") is None else options["run_id"],
@@ -703,6 +1179,8 @@ class Run:
         self.progress = 0
         self.trace = []
         self.history = []
+        self.pending_landing = None
+        self.pending_hover = None
         self.skill_origin = None
         self.replaying_skill = False  # a stored skill drives this run (its site rules apply)
         self.preview_notice = None
@@ -800,6 +1278,16 @@ class Run:
             self.approved.clear()
         self.obs = normalized(obs)
         self.raw_obs = obs
+        if self.hover_samples and not same_hover_view(self.hover_samples[0].observation, self.obs):
+            self.hover_samples = None
+        if self.last_click and not preceding_field(self.last_click, self.obs):
+            self.last_click = None
+        if self.field_proof:
+            click, identity = self.field_proof
+            if click_identity(click, self.obs, obs) != identity:
+                self.field_proof = None
+                if isinstance(self.last_click, SelectedField):
+                    self.last_click = None
         if self.start_image is None and obs.get("window_b64") and not self.dispatched:
             # Only a look from before the first step went out: one taken after it would pass for
             # the start (Codex: a second turn would look like one turn from it; round 25: the
@@ -815,8 +1303,163 @@ class Run:
             return ["ax_tree", "window"] if self.router.mode == "mock" else ["window"]
         return ["ax_tree", "window", "crop"]
 
+    async def verify_only(self, include):
+        """A supplemental check never replaces the capture used to plan the action."""
+        if isinstance(self.session, Session):
+            return await self.session.observe(include, verification_only=True)
+        return await self.session.observe(include)
+
     async def refresh(self, include):
         self.observe(await self.session.observe(include))
+        if "window" in include:
+            await self.settle_visual(include)
+
+    async def effect_look(self, judge):
+        """The look after a drag that its effect check judges (round 29, G8). Round 28 took a
+        settled look, which after a drag waits out the thumbnail redraw (DRAG_REDRAW_S): 3.3 s
+        after each drag in attempt 31, about 10 s of a replay. The check never reads the
+        thumbnail (`item_span` samples below it), so it samples instead (round 30, Gemini r29
+        block 2): the first look one VISUAL_SAMPLE_S after the ACK, never at it; then looks
+        EFFECT_SPACING_S apart. A look with an incomplete tree or no window image is no reading:
+        the run of equal readings starts again. A fast pass always needs
+        EFFECT_STEADY_READS complete readings in a row, equal and passing, spanning EFFECT_STEADY_S,
+        whatever the learned effect (a fade drag learns no change, so its unchanged values would
+        otherwise pass before a late commit paints; a staggered update paints a changed value
+        first), even on a control with no redraw delay. A mismatch is always judged
+        again on the settled look round 28 used, so a late redraw cannot cause a false stop, and so
+        is a run that never steadies. `judge(obs)` returns (mismatch or None, reading). Returns
+        (mismatch, looks, settled); a pass before the redraw deadline leaves the look not fresh,
+        so a later step that needs the picture still waits for it."""
+        include = ["ax_tree", "window"]
+        sim = getattr(self.session, "hello", {}).get("daemon_version", "").startswith("sim-")
+        looks = 0
+        if VISUAL_SETTLE_S and not sim:
+            steady = []  # (taken, reading) of the latest complete, equal readings
+            due = time.monotonic() + VISUAL_SAMPLE_S
+            for _ in range(EFFECT_READS):
+                await asyncio.sleep(max(0.0, due - time.monotonic()))
+                if self.plan or self.abort_requested:
+                    self.check_plan()
+                asked = time.monotonic()
+                self.observe(await self.session.observe(include))
+                looks += 1
+                taken = time.monotonic()
+                # The next look EFFECT_SPACING_S after this one was taken, its own latency allowed.
+                due = taken + max(0.0, EFFECT_SPACING_S - (taken - asked))
+                if not complete_tree(self.obs) or not self.obs.get("window_b64"):
+                    steady = []
+                    continue
+                verdict, reading = await asyncio.to_thread(judge, self.obs)
+                if reading is None:
+                    steady = []
+                    continue
+                sample = verdict, reading
+                if steady and steady[-1][1] != sample:
+                    steady = []
+                steady.append((taken, sample))
+                if len(steady) >= EFFECT_STEADY_READS and taken - steady[0][0] >= EFFECT_STEADY_S:
+                    if verdict is not None:
+                        break  # a steady mismatch before the redraw: the settled look decides
+                    settled = asked >= self.redraw_until
+                    if not settled:
+                        self.fresh = False
+                    return None, looks, settled
+        await self.refresh(include)
+        looks += 1
+        if not complete_tree(self.obs) or not self.obs.get("window_b64"):
+            # `settle_visual` returns at once on a look without an image: wait out the redraw.
+            await asyncio.sleep(max(0.0, self.redraw_until - time.monotonic()))
+            await self.refresh(include)
+            looks += 1
+        if not complete_tree(self.obs) or not self.obs.get("window_b64"):
+            # Nothing measured is no pass (round 30): the run stops, loudly.
+            return dict(key="look", learned="complete", before=None, after="incomplete"), looks, True
+        verdict, _ = await asyncio.to_thread(judge, self.obs)
+        return verdict, looks, True
+
+    async def settle_visual(self, include):
+        """Keep the latest reply, even if partial. Callers must check coverage.
+
+        Planning and replay share this wait. The post-approval recheck deliberately
+        uses session.observe directly so that it cannot wait out a changed target.
+        """
+        # As in comparable_images, a partial capture has no measurable patch.
+        required = ("window_b64", "window_frame", "window_image_size")
+        # A newly opened sheet can have AX controls before its first image.
+        # Retry the whole look within the usual animation budget, never the click.
+        def incomplete(obs):
+            return "ax_tree" in include and not complete_tree(obs)
+
+        if not VISUAL_SETTLE_S or (
+            not all(self.obs.get(k) for k in required) and not dialogs(self.obs) and not incomplete(self.obs)
+        ):
+            return
+        # The in-memory simulation applies updates synchronously between captures.
+        if getattr(self.session, "hello", {}).get("daemon_version", "").startswith("sim-"):
+            return
+        # Start at least one read after a pending redraw deadline. Normal looks
+        # still use the short timeout and return on the first stable pair.
+        now = time.monotonic()
+        budget = max(VISUAL_SETTLE_S, self.redraw_until - now + 1.0)
+        sample_index = 0
+        changed_at = None
+        # Bound repeated partial replies even with a synchronous test transport.
+        attempts = max(4, math.ceil(budget / max(VISUAL_SAMPLE_S * 0.25, 0.01)))
+        try:
+            async with asyncio.timeout(budget):
+                for _ in range(attempts):
+                    previous = self.obs
+                    delay = VISUAL_SAMPLE_S
+                    if self.hover_samples:
+                        samples = self.hover_samples[1]
+                        # Capture latency + a fixed sleep can sample a pulsing rim
+                        # at the same phase every time (~0.5 s in hw-weekly-8).
+                        delay *= (0.25, 0.6, 1.0)[sample_index % 3]
+                        sample_index += 1
+                        if complete_tree(previous):
+                            samples.append(previous)
+                    await asyncio.sleep(delay)
+                    if self.plan or self.abort_requested:
+                        self.check_plan()
+                    reading_at = time.monotonic()
+                    fresh = await self.session.observe(include)
+                    if self.plan or self.abort_requested:
+                        self.check_plan()
+                    self.observe(fresh)  # Even a partial read may signal a focus or dialog change.
+                    if incomplete(fresh):
+                        continue
+                    if not all(fresh.get(k) for k in required):
+                        if dialogs(fresh) or dialogs(previous):
+                            continue
+                        return
+                    if self.hover_samples and complete_tree(fresh):
+                        entry = self.hover_samples[0]
+                        if entry.pulse_samples is None:
+                            entry.pulse_samples = [(now, previous)] if complete_tree(previous) else []
+                            if entry.pulse_samples and await asyncio.to_thread(
+                                hover_changed, entry, previous
+                            ):
+                                changed_at = now
+                        sampled_at = time.monotonic()
+                        entry.pulse_samples.append((sampled_at, self.obs))
+                        if changed_at is None and await asyncio.to_thread(hover_changed, entry, self.obs):
+                            changed_at = sampled_at
+                    if self.hover_samples and VISUAL_SAMPLE_S and (
+                        sample_index < 4 or time.monotonic() - (changed_at or now) < 0.6
+                    ):
+                        continue
+                    if not all(previous.get(k) for k in required):
+                        continue
+                    if reading_at < self.redraw_until or not same_capture_geometry(previous, self.obs):
+                        continue
+                    if previous["window_b64"] == self.obs["window_b64"] or not await asyncio.to_thread(
+                        pixels_changed, previous, self.obs
+                    ):
+                        return
+        except TimeoutError:
+            # An animation can run indefinitely. The last completed capture
+            # still has to pass the normal approval and dispatch checks.
+            return
 
     async def settle_title(self, before):
         """Wait briefly while a titled window reports no title: it is between two panes.
@@ -862,7 +1505,9 @@ class Run:
             has_page = any(n["role"] == "AXWebArea" for n in tree)
             # A browser window whose page is not in the tree yet waits like an empty page.
             web = wait_for_page and (has_page or (self.obs or {}).get("bundle_id") in WEB_APPS)
-            if web and not has_page:
+            if not complete_tree(self.obs) and attempt < 2:
+                pass
+            elif web and not has_page:
                 pass
             elif web:
                 parents = {n["idx"]: n for n in tree if "idx" in n}
@@ -928,6 +1573,7 @@ class Run:
                 kind=stuck["kind"],
                 element_names=element_names(stuck),
             )
+        landing = self.pending_landing if purpose == "next_action" else None
         request = render_request(
             self.options,
             self.obs,
@@ -938,6 +1584,8 @@ class Run:
             failing,
             unexpected,
             stuck=stuck,
+            landing=landing,
+            hover=self.pending_hover,
             goal_reason=goal_reason,
             start_image=self.start_image if purpose == "verify_goal" else None,
         )
@@ -997,6 +1645,11 @@ class Run:
         self.plan = self.session.active_plan = str(uuid4())
         self.preview_id = str(uuid4())
         steps = [m.preview for m in moves]
+        for move in moves:
+            if move.preview["action"] == "drag" and not drag_visible(
+                move.target, self.obs, self.session.hello.get("screens", [])
+            ):
+                raise CoreError("INVALID_MODEL_POINT")
         current = self.obs.get("page_origin")
         notice = None
         if self.skill_origin and current != self.skill_origin:
@@ -1035,10 +1688,15 @@ class Run:
                     plan_id=self.plan,
                     source=source,
                     steps=steps,
+                    **(
+                        {"observation_id": self.obs["observation_id"]}
+                        if self.obs.get("observation_id")
+                        else {}
+                    ),
                     estimated_ms=(
                         self.compiled_estimate
                         if source == "compiled_skill" and self.compiled_estimate is not None
-                        else 80 * len(steps)
+                        else sum(80 + p.get("duration_ms", 0) + p.get("hold_ms", 0) for p in steps)
                     ),
                     auto_confirm=auto_confirm,
                     **({"notice": notice} if notice else {}),
@@ -1055,7 +1713,10 @@ class Run:
             self.awaiting_confirm = False
             if not confirm.get("approved"):
                 self.visible_plan = []
-            self.usage["preview_wait_ms"] += (time.monotonic() - started) * 1000
+            waited = (time.monotonic() - started) * 1000
+            self.usage["preview_wait_ms"] += waited
+            if not self.in_row:
+                self.gap_preview_ms += waited
             log_event(
                 "plan",
                 run_id=self.result["run_id"],
@@ -1093,7 +1754,9 @@ class Run:
         """full-haiku-32, Settings Dark: the click opened the Appearance pane, but System Settings
         published the pane's tree after the one read that followed the click."""
         deadline = time.monotonic() + POSTCONDITION_WAIT_S
-        while time.monotonic() < deadline:
+        for _ in range(1 + math.ceil(POSTCONDITION_WAIT_S / 0.25)):
+            if time.monotonic() >= deadline:
+                break
             await asyncio.sleep(0.25)
             await self.refresh(["ax_tree"])
             if contains(self.obs, condition):
@@ -1185,6 +1848,8 @@ class Run:
             await asyncio.sleep(0.3)
             await self.refresh(["ax_tree"])
             self.limit()
+            if not complete_tree(self.obs):
+                raise CoreError("MISSING_AX_TREE")
             title = move.target.node.get("title")
             live = [
                 n for n in visible_nodes(self.obs) if n["role"] == "AXMenuBarItem" and n.get("title") == title
@@ -1199,12 +1864,84 @@ class Run:
                 move = replace(move, target=target, preview=move.preview | where)
         return move
 
+    async def capture_gesture_start(self, entry, hover_samples=None):
+        """Refresh gesture evidence after approval and before sending any input."""
+        start = time.monotonic()
+        hover = entry.action["action"] == "hover"
+        fresh = await self.session.observe(["window"] if hover else ["ax_tree", "window"])
+        log_event(
+            "gesture_capture", run_id=self.result["run_id"], step_id=entry.action["step_id"],
+            action=entry.action["action"], elapsed_ms=(time.monotonic() - start) * 1000,
+        )
+        self.check_plan()
+        if fresh["bundle_id"] != self.bundle:
+            raise self.frontmost_changed(fresh["bundle_id"])
+        before = entry.observation
+        if not hover:
+            current = normalized(fresh)
+            details = {"hover_samples": len(hover_samples[1]) if hover_samples else 0}
+            reason = await asyncio.to_thread(
+                gesture_change, before, current, entry.target, details=details,
+                to_offset=entry.action.get("to_offset"), hover_samples=hover_samples,
+            )
+            self.check_plan()
+            if reason:
+                log_event(
+                    "gesture_changed", run_id=self.result["run_id"], step_id=entry.action["step_id"],
+                    reason=reason,
+                )
+                self.approved.clear()
+                if folder := os.getenv("HANDIWORK_OBS_DUMP_DIR"):
+                    await asyncio.to_thread(dump_rejected_gesture, folder, entry, current, reason, details)
+                raise CoreError("GESTURE_CHANGED")
+            entry.observation = current
+            return
+        for key in ("window_number", "window_frame"):
+            if fresh.get(key) is not None and before.get(key) is not None and fresh[key] != before[key]:
+                raise CoreError("FOCUS_CHANGED")
+        # A missing capture must skip the comparison, never fall back to the model's old image.
+        fields = (
+            "observation_id",
+            "captured_pid",
+            "window_frame",
+            "window_number",
+            "window_b64",
+            "window_image_size",
+            "image_media_type",
+        )
+        entry.observation = before | {key: fresh.get(key) for key in fields}
+        if proof := entry.target.media_edge:
+            point = entry.target.x, entry.target.y
+            located = locate_edge(entry.observation, point, proof)
+            if not located or math.dist(located, point) > 1:
+                log_event(
+                    "gesture_changed", run_id=self.result["run_id"], step_id=entry.action["step_id"],
+                    reason="hover.edge_changed",
+                )
+                self.approved.clear()
+                raise CoreError("GESTURE_CHANGED")
+
     async def execute(
-        self, move, source, resolver, *, verify_field=None, verify_toggle=None, whole_field=True
+        self, move, source, resolver, *, verify_field=None, verify_toggle=None, whole_field=True,
+        live_entry=None,
     ):
+        # Even a refused dispatch (including a gesture with no result row) breaks adjacency.
+        previous, self.last_click = self.last_click, None
+        proof, self.field_proof = self.field_proof, None
+        hover_samples, self.hover_samples = self.hover_samples, None
         self.limit()
         move = await self.close_menu_first(move, source)
-        p, step = move.preview, move.step
+        step = move.step
+        # A replay retry can reuse a Move after a refusal or another field click.
+        # Recheck before consuming approval, preserving any higher rating.
+        clicked = preceding_field(previous, self.obs, step)
+        if move.preview["risk_level"] != "destructive" and (
+            field_replacement(step) or selects_all(step)
+        ):
+            if risk_for(step, move.target.node, obs=self.obs, clicked=clicked) == "destructive":
+                move.preview = move.preview | {"risk_level": "destructive"}
+                step["risk_level"] = "destructive"
+        p = move.preview
         row = dict(
             step_id=p["step_id"],
             action=p["action"],
@@ -1217,6 +1954,14 @@ class Run:
             error_code=None,
             elapsed_ms=0,
         )
+        gesture = {}
+        if step["action"] == "drag":
+            if not drag_visible(move.target, self.obs, self.session.hello.get("screens", [])):
+                raise CoreError("INVALID_MODEL_POINT")
+            gesture = {k: p[k] for k in ("to_x", "to_y", "duration_ms", "hold_ms", "modifiers") if k in p}
+        elif step["action"] == "hover":
+            gesture["duration_ms"] = p["duration_ms"]
+        row.update(gesture)
         history = {"action": step["action"], "label": p["label"]}
         if step["action"] == "type":
             history["text"] = step.get("text")
@@ -1231,6 +1976,13 @@ class Run:
                 )
                 history["field"] = focus.get("title") or focus.get("description")
         start = time.monotonic()
+        # The core's own time since the last step row ended: resolution, looks, effect checks and
+        # waits, without the time plans waited for confirmation (round 29, G8). Event log only.
+        core_ms = max(0.0, (start - self.row_mark) * 1000 - self.gap_preview_ms)
+        self.gap_preview_ms = 0.0
+        self.in_row = True
+        if step["action"] == "drag":
+            self.press_look = None
         try:
             self.check_plan()
             if self.approved.get(p["step_id"]) != p:
@@ -1244,6 +1996,11 @@ class Run:
             payload = {
                 k: step[k] for k in ("action", "step_id", "text", "key", "modifiers", "dx", "dy") if k in step
             }
+            payload.update(gesture)
+            # Only the model loop compares consecutive post-step hashes. Replays
+            # resolve against fresh observations and verify their own postconditions.
+            if source == "compiled":
+                payload["include_post_ax_hash"] = False
             if step["action"] == "type" and not isinstance(step.get("text"), str):
                 raise CoreError("MISSING_TEXT")
             if step["action"] == "hotkey" and not step.get("key"):
@@ -1260,6 +2017,21 @@ class Run:
                 payload["field"] = identity
                 # The write is read back from this element only, in this window.
                 typed = field, element_key(self.obs, field), window_of(self.obs)
+            elif step["action"] == "type" and proof and self.fresh:
+                click, identity = proof
+                if click_identity(click, self.obs, self.raw_obs) == identity:
+                    payload["field"] = identity
+            consumed = self.obs
+            if step["action"] == "drag" or move.target.reveal_box or (
+                live_entry is not None and step["action"] == "hover"
+            ):
+                capture = live_entry or Trace(step, self.obs, move.target)
+                await self.capture_gesture_start(capture, hover_samples)
+                consumed = capture.observation
+                if step["action"] == "drag":
+                    self.press_look = step["step_id"], consumed
+            if consumed.get("observation_id"):
+                payload["observation_id"] = consumed["observation_id"]
             self.dispatched = True  # no look from here on is the start (start_image)
             for attempt in range(2):
                 ack = await self.session.ask(
@@ -1298,10 +2070,16 @@ class Run:
                 move.preview["risk_level"] = "destructive"
                 p = move.preview
                 step["risk_level"] = "destructive"
-                if (step.get("key") or "").casefold() in DELETE_KEYS:
+                # A native refusal ends the session and invalidates its captures.
+                delete = (step.get("key") or "").casefold() in DELETE_KEYS
+                if delete or "observation_id" in payload:
+                    await self.refresh(["ax_tree"])
+                    payload.pop("observation_id", None)
+                    if self.obs.get("observation_id"):
+                        payload["observation_id"] = self.obs["observation_id"]
+                if delete:
                     # Name what it would delete, as read now, and learn it as destructive (Codex,
                     # eleventh review: the preview said "hotkey" and the skill kept "caution").
-                    await self.refresh(["ax_tree"])
                     focused = next(
                         (n for n in nodes(self.obs) if n.get("focused") and n.get("role") != "AXWindow"), None
                     )
@@ -1317,7 +2095,21 @@ class Run:
                 await self.session.halo("executing")
                 self.halo_state = "executing"
             if not ack["ok"]:
+                if ack.get("error_code") == "DROP_REFUSED":
+                    # hw-weekly-26: the daemon could not prove the drag's release safe, cancelled
+                    # it and ended the plan's session. A refusal of this step, not the user's
+                    # abort; any retry and the steps after it are previewed again.
+                    self.approved.clear()
                 raise CoreError(ack.get("error_code") or "ACTUATION_FAILED")
+            if step["action"] == "hover" and live_entry:
+                # Keep only a few actual post-hover frames until the next attempted input.
+                self.hover_samples = live_entry, deque(maxlen=6)
+            if step["action"] == "drag":
+                # Distinct AX controls (e.g. a card and a column) need only the
+                # normal stable pair. A canvas may still be waiting on a redraw.
+                grip = move.target
+                if not (grip.node and grip.drop.node and grip.node != grip.drop.node):
+                    self.redraw_until = time.monotonic() + DRAG_REDRAW_S
             if step.get("wait_ms"):
                 await asyncio.sleep(step["wait_ms"] / 1000)
             node = move.target.node
@@ -1326,10 +2118,18 @@ class Run:
             if step["action"] in {"click", "double_click"} and not step.get("modifiers"):
                 field = node if node and node.get("role") in KEY_FIELDS else None
                 self.caret_field = field and field | {"window_title": self.obs.get("window_title")}
-            elif not (
-                (step["action"] == "type" and not types_return(step))
-                or (step["action"] == "hotkey" and (step.get("key"), step.get("modifiers")) == ("a", ["cmd"]))
-            ):
+                if field:
+                    self.last_click = Trace(step, self.obs, move.target)
+                    # Focus may still be on the widget we are leaving. Retain only
+                    # the raw candidate until observe verifies the post-click look.
+                    if preceding_field(self.last_click, self.obs, arming=True) is field:
+                        if identity := verified_field(field, self.raw_obs):
+                            self.field_proof = self.last_click, identity
+            elif selects_all(step):
+                if clicked and proof:
+                    self.field_proof = proof
+                    self.last_click = SelectedField(previous)
+            elif step["action"] != "hover" and not field_entry(step):
                 self.caret_field = None
             learning_state = None
             if source == "vlm" and self.options["arm"] == COMPILED and step["action"] == "click" and node:
@@ -1340,7 +2140,12 @@ class Run:
             self.obs = {k: self.obs[k] for k in ("bundle_id", "app_name", "window_title") if k in self.obs}
             title_before = self.obs.get("window_title")
             if source == "vlm":
-                await self.refresh(self.model_include())
+                include = self.model_include()
+                if step["action"] == "hover" and "ax_tree" not in include:
+                    # Arm A sees only the image. The live hit under a visual mark still
+                    # has to pass the consent and destructive-action checks.
+                    include = ["ax_tree", *include]
+                await self.refresh(include)
                 await self.settle_title(title_before)
                 if step["action"] in {"click", "double_click"}:
                     await self.settle_pane(before, p["x"], p["y"])
@@ -1362,12 +2167,15 @@ class Run:
                     # keys went out shows the start of them, wherever the focus is now (Codex).
                     key = element_key(before, took)
                     deadline = time.monotonic() + POSTCONDITION_WAIT_S
+                    polls = math.ceil(POSTCONDITION_WAIT_S / 0.2)
                     while (
-                        window_of(self.obs) == window_of(before)  # the same window (Codex)
+                        polls > 0
+                        and window_of(self.obs) == window_of(before)  # the same window (Codex)
                         and (field := the_element(self.obs, took, key)) is not None
                         and still_arriving(field.get("value"), step.get("text"))
                         and time.monotonic() < deadline
                     ):
+                        polls -= 1
                         await asyncio.sleep(0.2)
                         await self.refresh(self.model_include())
             elif verify_field or verify_toggle or step.get("postcondition_ax_contains"):
@@ -1406,11 +2214,14 @@ class Run:
                 # acknowledged showed 32 of the 46 typed characters, and the replay stopped. While
                 # the field shows the start of the text, read on; nothing is sent meanwhile.
                 deadline = time.monotonic() + POSTCONDITION_WAIT_S
+                polls = math.ceil(POSTCONDITION_WAIT_S / 0.2)
                 while (
-                    field is not None
+                    polls > 0
+                    and field is not None
                     and still_arriving(field.get("value"), step["text"])
                     and time.monotonic() < deadline
                 ):
+                    polls -= 1
                     await asyncio.sleep(0.2)
                     await self.refresh(["ax_tree"])
                     field = readback()
@@ -1435,12 +2246,19 @@ class Run:
                 self.approved.clear()
             raise
         finally:
+            if not row["ok"]:
+                self.last_click = None
+                self.field_proof = None
+                self.hover_samples = None
             row["elapsed_ms"] = (time.monotonic() - start) * 1000
-            self.result["steps"].append(row)
-            if step.get("helper"):
-                self.helper_rows.append(row)
-            self.history.append(history | {"ok": row["ok"]})
-            log_event("step", run_id=self.result["run_id"], **row)
+            self.in_row = False
+            self.row_mark = time.monotonic()
+            if row.get("error_code") != "GESTURE_CHANGED":
+                self.result["steps"].append(row)
+                if step.get("helper"):
+                    self.helper_rows.append(row)
+                self.history.append(history | {"ok": row["ok"]})
+            log_event("step", run_id=self.result["run_id"], **row, core_ms=round(core_ms, 1))
 
     async def focus_for_gate(self, answer):
         """Fetch the accessibility tree when the safety gate needs it and the arm did not.
@@ -1452,24 +2270,44 @@ class Run:
         """
         if (
             presses_return(answer)
+            or answer.get("action") == "drag"
+            or (
+                answer.get("action") in CLICK_ACTIONS | {"right_click"}
+                and all(answer.get(k) is not None and 0 <= answer[k] <= 1 for k in ("x", "y"))
+            )
             or answer.get("action") == "hotkey"
             and (answer.get("key") or "").casefold() in DELETE_KEYS
             or types_return(answer)
+            or field_replacement(answer)
         ) and self.obs.get("ax_tree_json") is None:
-            seen = await self.session.observe(["ax_tree"])
+            pointer = answer["action"] in POINTER
+            seen = await self.session.observe(["ax_tree", "window"] if pointer else ["ax_tree"])
             if seen.get("bundle_id") != self.bundle:
                 raise self.frontmost_changed(seen.get("bundle_id"))
-            self.observe(self.obs | {"ax_tree_json": seen.get("ax_tree_json")})
+            for name in ("captured_pid", "window_number"):
+                if self.obs.get(name) is not None and self.obs[name] != seen.get(name):
+                    raise CoreError("FOCUS_CHANGED")
+            if pointer:
+                if self.obs.get("window_frame") != seen.get("window_frame"):
+                    raise CoreError("FOCUS_CHANGED")
+                self.observe(seen)
+            else:
+                # Retain the model's screenshot for diagnostics. Bind the key
+                # to the separate focus read, including its actual capture ID.
+                fields = ("ax_tree_json", "page_origin", "captured_pid", "observation_id")
+                self.observe(self.obs | {name: seen.get(name) for name in fields})
 
     def model_move(self, step, target, obs, index, advice, *, stored=False):
         # Stored destructive labels remain a floor during repair. New model labels are advice.
         base = step if stored else step | {"risk_level": "safe"}
-        move = move_for(base, target, obs, index)
+        clicked = preceding_field(getattr(self, "last_click", None), obs, step)
+        move = move_for(base, target, obs, index, clicked=clicked)
         own = move.preview["risk_level"]
         is_return = presses_return(step) or types_return(step)
         level = own
         if own != "destructive" and advice in {"caution", "destructive"}:
-            level = "destructive" if advice == "destructive" and is_return else "caution"
+            gated = is_return or step["action"] == "drag" or field_replacement(step)
+            level = "destructive" if advice == "destructive" and gated else "caution"
         if own != advice:
             log_event(
                 "risk_disagreement",
@@ -1545,40 +2383,39 @@ class Run:
         Dark mode its picture missed, and the repair took the sheet for a blocker
         (DIALOG_REQUIRES_DISMISSAL). The click is then not sent: the model is asked again on the
         look it should have had (in full-haiku-42 it answered that look with the pop-up's number).
-        A look with no tree is behind a read that has one, and an accept-style choice with no
-        usable read at all counts as behind (Codex).
+        An incomplete last read cannot establish that the point is still safe to click.
         """
         seen = self.obs
         window = tree_window(seen) if nodes(seen) else None
-        state = [point_state(seen, x, y) for x, y in points]
-        chosen = consent_choice(answer, seen) if picks_accept(answer, seen) else None
+        state = [point_state(seen, x, y) for x, y in points] if complete_tree(seen) else None
+        chosen = consent_choice(answer, seen) if complete_tree(seen) and picks_accept(answer, seen) else None
         decided = chosen and consent_key(answer, chosen, seen)
         usable = False
         for attempt in range(BEHIND_READS):
             if attempt:
                 await asyncio.sleep(BEHIND_STEP_S)
-            tree = await self.session.observe(["ax_tree"])
+            tree = await self.verify_only(["ax_tree"])
             self.check_plan()
             if tree.get("bundle_id") != self.bundle:
                 raise self.frontmost_changed(tree.get("bundle_id"))  # never the stale click (Codex)
-            if not nodes(tree):
+            usable = complete_tree(tree)
+            if not usable:
                 continue
-            usable = True
             look = normalized(tree)
             if tree_window(look) != window or [point_state(look, x, y) for x, y in points] != state:
                 return look
             if chosen and consent_key(answer, chosen, look) != decided:
                 return look
-        return seen if chosen and not usable else None
+        return None if usable else seen
 
     def moved_on(self, trigger, seen, points, answer):
         """The current look is past the stale look `seen` the way the read `trigger` that held the
         click was: in the window it showed, or, in the same window, at the click's points or in the
         consent rule's decision. A sheet still filling in counts as past it; the old pane again
         does not (Codex). When no read was usable, any look with a tree is."""
-        if not nodes(self.obs):
+        if not complete_tree(self.obs):
             return False  # no tree is no evidence of anything (Codex: an empty refresh let it go)
-        if trigger is seen:
+        if trigger is seen or not complete_tree(seen):
             return True
         if tree_window(trigger) != tree_window(seen):
             return tree_window(self.obs) == tree_window(trigger)
@@ -1586,7 +2423,7 @@ class Run:
             return True
         if [point_state(self.obs, x, y) for x, y in points] != [point_state(seen, x, y) for x, y in points]:
             return True
-        chosen = consent_choice(answer, seen) if picks_accept(answer, seen) else None
+        chosen = consent_choice(answer, seen) if complete_tree(seen) and picks_accept(answer, seen) else None
         return bool(chosen) and consent_key(answer, chosen, self.obs) != consent_key(answer, chosen, seen)
 
     def consent_guard(self, answer, obs):
@@ -1601,6 +2438,8 @@ class Run:
         return guarded
 
     async def model_loop(self):
+        dialog_progress = DialogProgress() if self.options["arm"] != PURE else None
+        reconsider = None
         waits = 0
         bad_points = 0
         focus_refusals = 0
@@ -1611,14 +2450,58 @@ class Run:
         wait_screen = None  # the screen when the model began waiting
         still_noted = None  # the NOTHING_CHANGED note, while it stands for the next answer
         behind_noted = None  # the LISTED_AGAIN note, likewise
+        landing_noted = None
+        landing_hold = None  # The one-turn mark expires independently of this one-shot check.
+        last_landing = None  # Hovers and advisory turns do not break a correction chain.
+        hover_baseline = self.obs  # Initial settled look until a non-hover step has run.
         held = {}  # len(self.trace): clicks by point held there for a look again
         verify_done = None  # why a done must pass the goal check (set by a note), cleared by a step
         key_notes = 0
         denied_at = None  # len(self.trace) when the goal check last said "not achieved"
+
+        def same_landing_view(obs):
+            return same_capture_geometry(hover_baseline, obs) and all(
+                hover_baseline.get(key) == obs.get(key) for key in ("window_title", "page_origin")
+            )
+
+        proposed_at = None
         while True:
+            # A held, invalid or refused proposal consumed the click even when
+            # it never reached execute(). Only successful steps grow the trace.
+            if proposed_at == len(self.trace):
+                self.last_click = self.field_proof = self.hover_samples = None
+            proposed_at = len(self.trace)
+            # Never project an old estimate onto a new page after a refused step.
+            if self.pending_landing and not same_landing_view(self.obs):
+                self.pending_landing = None
+            visit = dialog_progress.observe(self.obs) if dialog_progress else None
+            dialog_note = None
+            if visit:
+                if visit is reconsider:
+                    dialog_note = (
+                        "Held your proposal. Use only this dialog's Cancel or Close button or Escape. "
+                        "Otherwise answer done=false with no action for a fresh look."
+                    )
+                else:
+                    dialog_note = visit.warning()
+            if dialog_note:
+                self.history.append(dialog_note)
+                log_event(
+                    "dialog_held" if reconsider else "dialog_progress_note",
+                    run_id=self.result["run_id"], step_id=self.trace[-1].action["step_id"],
+                    count=visit.count, note=dialog_note,
+                )
             try:
                 answer = await self.model()
+                hovered, self.pending_hover = self.pending_hover, None
+                # A proposal can still be refused. Consume the note only after input succeeds.
+                landing = self.pending_landing
             finally:
+                if dialog_note:
+                    self.history.remove(dialog_note)
+                if landing_noted is not None:
+                    self.history.remove(landing_noted)
+                    landing_noted = None
                 self.check_plan()  # an Esc while the model was asked is the person's stop (Codex)
             if still_noted is not None:
                 if still_noted in self.history:
@@ -1628,6 +2511,50 @@ class Run:
                 if behind_noted in self.history:
                     self.history.remove(behind_noted)
                 behind_noted = None
+            # One constrained reply, never an automatic dismissal. An unrelated proposal
+            # on that reply takes the ordinary fresh-look path instead of sending input.
+            if visit and visit is reconsider and not visit.safe_exit(answer, self.obs):
+                log_event("dialog_fresh_look", run_id=self.result["run_id"], count=visit.count)
+                answer = answer | dict(done=False, action=None, dismiss=False)
+            reconsider = None
+            if visit and visit.needs_hold(answer, self.obs):
+                reconsider = visit
+                continue
+            # Only a successful live drag can arm this check. Like a refused repeat, the
+            # extra turn costs a model call but sends no step and advances no progress.
+            if (
+                landing_hold
+                and (answer["done"] or (not answer["dismiss"] and answer["action"] not in {"drag", "hover"}))
+            ):
+                measured, drag_id = landing_hold
+                landing_hold = None
+                # No action ran. Preserve any revealed targets for the reconsidered answer.
+                if hovered and hovered.boxes:
+                    self.pending_hover = hovered
+                revealed_id = None
+                held_landing = None
+                self.pending_landing = None
+                if same_landing_view(self.obs):
+                    held_landing = replace(measured, held=True)
+                    # Prefer the real mark to a second overlapping estimate. Hovering the same
+                    # point again may produce no new pixels and lose the revealed target.
+                    if hovered and measured.suggested_release:
+                        revealed_id = hovered.correction_mark
+                    elif hovered and not measured.visible_edge:
+                        revealed_id = next(
+                            (i for i, box in hovered.boxes.items() if holds_point(box, *measured.mark_point)),
+                            None,
+                        )
+                    if revealed_id is None:
+                        self.pending_landing = held_landing
+                landing_noted = landing_advisory(held_landing, answer, revealed_id)
+                self.history.append(landing_noted)
+                log_event(
+                    "landing_held", run_id=self.result["run_id"], step_id=drag_id,
+                    note=landing_noted,
+                    action="done" if answer["done"] else answer["action"], shortfall_pt=measured.shortfall_pt,
+                )
+                continue
             if answer["done"] and verify_done:
                 # Done after "the screen is the same", or right after a held click, with no step
                 # run since: the goal check decides, on the screen as it is now (Codex).
@@ -1642,6 +2569,7 @@ class Run:
                     raise CoreError("NO_PROGRESS")
                 return
             if not answer["action"]:
+                self.hover_samples = None
                 # Not done and nothing to do yet: usually a sheet or dialog still opening (seen with
                 # Preview's Export sheet). Look again a moment later, at most twice in a row.
                 key_refused = None  # a wait is an answer too: the key exemption was for the next one
@@ -1673,26 +2601,39 @@ class Run:
                     verify_done = STILL_DONE
                 continue
             waits = 0
-            proposed = answer  # as the model gave it, before the consent rule
-            if self.options["arm"] != PURE:
-                answer = self.consent_guard(answer, self.obs)
+            # The one-turn edge locates the visible change, not necessarily the hidden grip.
+            # Never queue a press or reuse the proposed drop after the hover.
+            edge_hover = bool(
+                landing and landing.offers_mark and answer["action"] == "drag"
+                and answer.get("ax_id") == landing.edge_id
+            )
+            if edge_hover:
+                answer = clean_action(answer | dict(
+                    action="hover", label="Reveal handle", duration_ms=None, hold_ms=None,
+                    to_ax_id=None, to_x=None, to_y=None, risk_level="safe", dismiss=False,
+                ))
+            answer, selected = resolve_marks(answer, self.obs, hovered, landing)
+            proposed = answer  # the model's choice, before the consent rule
             await self.focus_for_gate(answer)
+            if self.options["arm"] != PURE or selected or (
+                answer["action"] in CLICK_ACTIONS and complete_tree(self.obs)
+            ):
+                answer = self.consent_guard(answer, self.obs)
             # Arm A's tree serves the safety gate only, so it never decides this note. The note is
             # advice: told once, a model that presses the same key into the same field right away
             # means it (a shortcut recorder field takes a bare key on purpose; Codex). Each new
             # key and field gets its own note, up to KEY_NOTES_MAX, apart from the retry budget.
+            if self.options["arm"] != PURE and bare_key(answer) and not complete_tree(self.obs):
+                await self.refresh(self.model_include())
+                if not complete_tree(self.obs):
+                    raise CoreError("INVALID_MODEL_HOTKEY")
             typed = self.options["arm"] != PURE and key_into_field(answer, self.obs, self.caret_field)
             if typed and key_refused and typed == key_refused[0]:
                 # About to honor the exemption: look again, the field may have changed meanwhile.
                 await self.refresh(self.model_include())
                 tree = self.obs.get("ax_tree_json")
                 again = tree and key_into_field(answer, self.obs, self.caret_field)
-                roots = {n.get("role") for n in (tree or {}).get("nodes") or []}
-                windowed = bool(roots & {"AXWindow", "AXSheet"})
-                cut = tree and tree.get("truncated")
-                if not windowed or (cut and not (again and keyboard_field(self.obs))):
-                    # Where the key would go is unknown: no window read, or a cut tree without a
-                    # focused field to show it (Codex).
+                if not complete_tree(self.obs):
                     raise CoreError("INVALID_MODEL_HOTKEY")
                 typed = again
             if typed:
@@ -1722,7 +2663,13 @@ class Run:
                     raise CoreError("INVALID_MODEL_HOTKEY")
                 pure = self.options["arm"] == PURE
                 aimed = None if pure else menu_scroll_target(answer, self.obs)
-                target = aimed or model_target(answer, self.obs, pure)
+                # A consent rewrite names an AX refusal even for an image-only mark.
+                target = aimed or model_target(answer, self.obs, pure and answer is proposed)
+                if answer is proposed:
+                    for prefix, box in selected.items():
+                        point = target.drop if prefix else target
+                        point.reveal_box = box
+                        point.node = point.node or drag_hit(self.obs, point.x, point.y)
             except CoreError as exc:
                 # A point outside the window or in mixed units (x a fraction, y in pixels) is never
                 # clipped to an edge and clicked. Ask once more before giving up.
@@ -1784,7 +2731,7 @@ class Run:
             if self.options["arm"] != PURE and answer["action"] == "click" and not target.node:
                 if control := coordinate_control(target, self.obs):
                     target.node = control
-                    if control["role"] in TOGGLES:
+                    if control["role"] in TOGGLES and not target.reveal_box:
                         target.x, target.y = center(control["frame"])
             if answer is not proposed and answer.get("dismiss") and target.node is not None:
                 hit = element_at(self.obs, target.x, target.y)
@@ -1813,6 +2760,7 @@ class Run:
                 before,
                 target,
                 before_hash=previous.post_hash if previous and not fresh_look else None,
+                edge_hover=edge_hover,
             )
             if not retry_after_refusal and not changed and (reason := self.repeat_reason(entry)):
                 log_event(
@@ -1836,9 +2784,22 @@ class Run:
                 noted = key, cycle_note(self.trace[-cycle:])
             retry_after_refusal = False
             try:
-                entry.post_hash = await self.execute(move, "vlm", target.signal)
+                entry.post_hash = await self.execute(move, "vlm", target.signal, live_entry=entry)
                 verify_done = None  # a step ran since the note
             except CoreError as exc:
+                if str(exc) in REFUSALS and held.get(len(self.trace), 0) < HOLDS_PER_STEP:
+                    held[len(self.trace)] = held.get(len(self.trace), 0) + 1
+                    # The note describes the look the model gets next (Gemini r28): refresh
+                    # first, and name where the last drag landed only in the view it was measured.
+                    await self.refresh(self.model_include())
+                    landed = last_landing if last_landing and same_landing_view(self.obs) else None
+                    self.history.append(refusal_note(str(exc), step, target, landed))
+                    # Discard stale hover marks, not the measured shortfall. A hover may
+                    # already have consumed the one-turn estimate, so offer it afresh.
+                    if landing_hold:
+                        self.pending_landing = landing_hold[0]
+                    verify_done = HELD_DONE
+                    continue
                 if str(exc) != "FOCUS_CHANGED" or step["action"] != "type":
                     raise
                 focus_refusals += 1
@@ -1848,8 +2809,77 @@ class Run:
                 retry_after_refusal = True
                 await self.refresh(self.model_include())
                 continue
+            self.pending_landing = None
             entry.after = self.obs
             self.trace.append(entry)
+            if dialog_progress:
+                dialog_progress.executed(before, step, self.obs, target=target, typed_key=bool(typed))
+            if edge_hover:
+                where = (
+                    "the estimated handle position" if landing.estimated_grip
+                    else landing.landed_label if landing.named else "the landed edge"
+                )
+                landing_noted = (
+                    f"Hovered {where} first to reveal the handle. The drag was not sent. "
+                    "Grip the revealed mark if present."
+                )
+                self.history.append(landing_noted)
+            # Classify against the preceding drag even if its one-shot hold has fired.
+            # An ignored correction leaves the original handle in the same place.
+            if step["action"] == "drag":
+                correction = (
+                    last_landing is not None and same_landing_view(entry.observation)
+                    and last_landing.near_landing(target)
+                )
+                entry.correction = correction
+                landing = await asyncio.to_thread(
+                    measure_landing, entry.observation, self.obs, target,
+                    calibrate=self.options["arm"] != PURE, previous=last_landing if correction else None,
+                )
+                landing_hold = None
+                if landing and correction:
+                    landing = replace(landing, correction=True)
+                if landing and target.reveal_box:
+                    landing = replace(landing, dragged=dragged_subject(answer.get("label")))
+                elif landing and correction and last_landing and last_landing.dragged:
+                    # A correction pressed by coordinates still moves the mark the drag before it
+                    # named (attempt 29 s13: "The edge landed near" after a fade-handle drag).
+                    landing = replace(landing, dragged=last_landing.dragged)
+                self.pending_landing = landing
+                # A scale reading alone must not link the next drag as a correction.
+                entry.landing = landing
+                if not (correction and landing and (landing.edge is None or landing.unchanged)):
+                    last_landing = None if landing and landing.within_tolerance else landing
+                if landing:
+                    if landing.needs_correction:
+                        landing_hold = landing, step["step_id"]
+                    log_event(
+                        "landing_note", run_id=self.result["run_id"], step_id=step["step_id"],
+                        note=landing.describe(), shortfall_pt=landing.shortfall_pt, correction=correction,
+                        edge=landing.edge, estimated_grip=landing.estimated_grip,
+                        release=landing.release, length_pt=landing.length_pt,
+                    )
+            elif step["action"] == "hover":
+                self.pending_hover = await asyncio.to_thread(
+                    hover_reveal, hover_baseline, self.obs, target, previous=entry.observation,
+                    calibrate=self.options["arm"] != PURE,
+                )
+                if hovered := self.pending_hover:
+                    if same_landing_view(entry.observation):
+                        if (previous and previous.action["action"] == "hover"
+                                and entry.observation.get("window_b64")):
+                            entry.hover_baseline = hover_baseline
+                        if last_landing:
+                            hovered.suggest_correction(last_landing)
+                    log_event(
+                        "hover_reveal", run_id=self.result["run_id"], step_id=step["step_id"],
+                        note=hovered.describe(), x=hovered.x, y=hovered.y, marks=hovered.boxes,
+                        broad_change=hovered.broad_change,
+                    )
+            else:
+                last_landing = landing_hold = None
+            if step["action"] != "hover":
+                hover_baseline = self.obs
             if noted:
                 noted_cycles.add(noted[0])
                 self.history.append(noted[1])
@@ -1870,7 +2900,9 @@ class Run:
         if (wanted := self.options.get("bundle_id")) and first.get("bundle_id") != wanted:
             # Another app came forward after setup. Wait briefly; never show it to the model.
             deadline = time.monotonic() + APP_WAIT_S
-            while first.get("bundle_id") != wanted and time.monotonic() < deadline:
+            for _ in range(1 + math.ceil(APP_WAIT_S / 0.25)):
+                if first.get("bundle_id") == wanted or time.monotonic() >= deadline:
+                    break
                 await asyncio.sleep(0.25)
                 first = await self.session.observe(include)
             if first.get("bundle_id") != wanted:
@@ -1879,6 +2911,8 @@ class Run:
                 )
                 raise CoreError("WRONG_APP")
         self.observe(first)
+        if "window" in include:
+            await self.settle_visual(include)
         if tracker := getattr(self.session, "stuck", None):
             now = time.monotonic()
             episode = tracker.recent(self.bundle, now)
@@ -1930,18 +2964,55 @@ class Run:
         o["unseen_workflow"] = self.store.lookup(self.bundle, o["task_id"]) is None
         await self.model_loop()
         if o["arm"] == COMPILED and self.trace:
-            skill, defaults = compile_trace(o["task_id"], o["prompt"], self.trace, o.get("parameters"))
+            # A successful action may lack enough evidence to save a safe skill.
+            if not complete_tree(self.obs) or any(
+                not complete_tree(e.observation) or not complete_tree(e.after)
+                or (e.action.get("dismiss") and not (dialogs(e.observation) - dialogs(e.after)))
+                for e in self.trace
+            ):
+                log_event("compile_declined", run_id=self.result["run_id"], reason="unverified_boundary")
+                return
+            context = {"dialogs": {}, "dismiss_if_present": {}, "requires_end_check": True}
+            skill, defaults = compile_trace(
+                o["task_id"], o["prompt"], self.trace, o.get("parameters"), context=context
+            )
+            for key, reason in context.get("model_steps", {}).items():
+                # Round 27 (D3): the skill is kept; this one step always goes through the model.
+                log_event("compile_model_step", run_id=self.result["run_id"], step_id=key, reason=reason)
             skill["skill_id"] = self.store.available_skill_id(skill["skill_id"])
-            context = {"defaults": defaults, "dialogs": {}, "dismiss_if_present": {}}
-            if (self.obs.get("ax_tree_json") or {}).get("nodes"):
-                context["end_dialogs"] = list(dialogs(self.obs))
-            entries = compress(self.trace)
+            context["defaults"] = defaults
+            # Round 28 (D5): what this run bound, so a replay's labels can name its own values.
+            context["learned_parameters"] = {
+                k: v for k, v in (o.get("parameters") or {}).items() if isinstance(v, str)
+            }
+            context["end_dialogs"] = list(dialogs(self.obs))
+            entries = compress(self.trace, o.get("parameters"))
             for i, (step, entry) in enumerate(zip(skill["steps"], entries, strict=True)):
                 before = dialogs(entry.observation)
                 key = step["step_id"]
                 context["dialogs"][key] = list(before)
+                if before:
+                    context.setdefault("dialog_ids", {})[key] = [
+                        list(owner[:4]) for node in nodes(entry.observation)
+                        if (owner := dialog_owner(node))
+                    ]
+                revealed = {
+                    name: [point.reveal_box["w"], point.reveal_box["h"]]
+                    for name, point in (("start", entry.target), ("drop", entry.target.drop))
+                    if point and point.reveal_box
+                }
+                if revealed:
+                    if not i or entries[i - 1].action["action"] != "hover":
+                        raise CoreError("MISSING_REVEAL_HOVER")
+                    context.setdefault("hover_reveals", {})[key] = revealed
+                    hits = {}
+                    for name, point in (("start", entry.target), ("drop", entry.target.drop)):
+                        if point:
+                            hit = drag_hit(entry.observation, point.x, point.y)
+                            hits[name] = hit and {k: hit.get(k) for k in ELEMENT_KEYS}
+                    context.setdefault("reveal_hits", {})[key] = hits
                 pointer = {}
-                if step["action"] in POINTER:
+                if step["action"] in POINTER - {"drag", "hover", "scroll"}:
                     following = entries[i + 1] if i + 1 < len(entries) else None
                     pointer = learn_pointer(context, key, step, entry, following)
                 learn_typing(context, key, entry)
@@ -1956,11 +3027,11 @@ class Run:
                     ):
                         context.setdefault("toggle_states", {})[key] = actual
                 if node and node["role"] == "AXTextArea" and node.get("frame"):
-                    word = (entry.target.x, entry.target.y) != center(node["frame"])
+                    word = text_area_word(entry)
                     context.setdefault("text_area_points", {})[key] = word
                     if word:
                         context.setdefault("text_area_offsets", {})[key] = text_offset(entry.target, node)
-                if entry.action.get("dismiss") and entry.after:
+                if entry.action.get("dismiss"):
                     disappeared = before - dialogs(entry.after)
                     if disappeared:
                         context["dismiss_if_present"][key] = list(disappeared)
@@ -1983,8 +3054,11 @@ class Run:
                     self.options["prompt"], self.result["steps"], self.result["ok"]
                 )
             quirks = self.stuck_line or ""
-            if self.usage["heals"]:
-                quirks += " Repaired a changed interface."
+            if self.usage["heals_saved"]:
+                quirks += " Repaired a changed interface and updated the skill."
+            elif self.usage["heals"]:
+                # Gemini r27 nit 1: a repair that was not saved changed nothing stored.
+                quirks += " Repaired a step with the model; the skill was kept as it was."
             self.store.episode(
                 self.bundle,
                 self.obs.get("window_title"),

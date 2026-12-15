@@ -93,6 +93,13 @@
     }
   ],
   "$defs": {
+    "drag_budget": {
+      "description": "Reserve at least 800 ms of the daemon budget for checks, glide, settling and reply. Holds above 200 ms allow at most 2200 ms of travel.",
+      "anyOf": [
+        {"properties": {"hold_ms": {"maximum": 200}}},
+        {"properties": {"duration_ms": {"maximum": 2200}}}
+      ]
+    },
     "point": {
       "type": "object",
       "required": [
@@ -158,6 +165,8 @@
         "click",
         "double_click",
         "right_click",
+        "drag",
+        "hover",
         "type",
         "hotkey",
         "scroll"
@@ -339,7 +348,7 @@
         },
         "truncated": {
           "type": "boolean",
-          "description": "True when max_depth or max_nodes cut the tree."
+          "description": "True when limits or structural read failures prevent complete coverage."
         }
       },
       "additionalProperties": false
@@ -425,6 +434,8 @@
         "screen_scale"
       ],
       "properties": {
+        "observation_id": {"type": "string", "minLength": 1, "description": "Opaque capture handle. Echo the consumed handle in previews and steps. Required with hello.requires_observation_id. Optional for legacy and simulation."},
+        "captured_pid": {"type": "integer", "minimum": 1, "description": "Process selected before capture, even for image-only looks. Absent when unidentified."},
         "bundle_id": {
           "type": "string"
         },
@@ -568,6 +579,10 @@
             },
             "additionalProperties": false
           }
+        },
+        "requires_observation_id": {
+          "type": "boolean",
+          "description": "When true, observation_id is required on every capture, preview and execute_step for this connection. Untagged cores cannot drive this daemon."
         },
         "autopilot_allowed": {
           "type": "boolean",
@@ -754,15 +769,17 @@
             "ACTUATION_FAILED",
             "NOT_TRUSTED",
             "DESTRUCTIVE_NOT_CONFIRMED",
-            "BAD_REQUEST"
-          ]
+            "BAD_REQUEST",
+            "DROP_REFUSED"
+          ],
+          "description": "USER_ABORT: the user took over (cursor moved, Esc) or the focus or front app changed; the plan is aborted. DROP_REFUSED: only for a drag, after the press: the daemon could not prove the release safe (nothing changed at the drop and no hand on the mouse), cancelled the drag and released at the grip. It refuses this step only; the plan's session has ended, and no user_confirm_plan follows."
         },
         "post_ax_hash": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Hex digest of the focused window's AX tree after the step settled."
+          "description": "Hex digest of the focused window's AX tree after the step settled, or null when unavailable or not requested."
         },
         "elapsed_ms": {
           "type": "number",
@@ -920,9 +937,100 @@
           "pattern": "^(https?://[^/?#\\s]+|(chrome|edge|brave|vivaldi|opera|arc)://[a-z0-9.-]+|about:(?!(blank|srcdoc)$)[a-z-]+)$",
           "maxLength": 300,
           "description": "The site of the page the action happened in: the outermost AXWebArea that contains the action's target, in the form observation.page_origin uses; else the window's site (observation.page_origin). Null when that page has no site or cannot be read."
+        },
+        "to_x": {
+          "type": "number"
+        },
+        "to_y": {
+          "type": "number"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 3000
+        },
+        "hold_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 80
+        },
+        "to_ax_selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ax_selector"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to_ax_node": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ax_node"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to_anchor_crop_b64": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Base64 128x128 px image centered on the click."
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "else": {
+        "if": { "properties": { "action_type": { "const": "hover" } } },
+        "then": {
+          "required": ["x", "y"],
+          "properties": {
+            "duration_ms": {"default": 300, "maximum": 2000},
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "text": {"type": "null"},
+            "key": {"type": "null"},
+            "dx": {"type": "null"},
+            "dy": {"type": "null"},
+            "to_x": {"type": "null"},
+            "to_y": {"type": "null"},
+            "hold_ms": {"type": "null"},
+            "to_ax_selector": {"type": "null"},
+            "to_ax_node": {"type": "null"},
+            "to_anchor_crop_b64": {"type": "null"},
+            "modifiers": {"maxItems": 0}
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "action_type": {
+            "const": "drag"
+          }
+        }
+      },
+      "then": {
+        "allOf": [{"$ref": "#/$defs/drag_budget"}],
+        "required": [
+          "x",
+          "y",
+          "to_x",
+          "to_y"
+        ],
+        "properties": {
+          "duration_ms": { "default": 450 },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        }
+      }
     },
     "hud_tooltip": {
       "type": "object",
@@ -1038,9 +1146,81 @@
         },
         "risk_level": {
           "$ref": "#/$defs/risk_level"
+        },
+        "to_x": {
+          "type": "number"
+        },
+        "to_y": {
+          "type": "number"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 3000
+        },
+        "hold_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 80
+        },
+        "to_bbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rect"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "else": {
+        "if": { "properties": { "action": { "const": "hover" } } },
+        "then": {
+          "required": ["x", "y"],
+          "properties": {
+            "duration_ms": {"default": 300, "maximum": 2000},
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "text": {"type": "null"},
+            "key": {"type": "null"},
+            "dx": {"type": "null"},
+            "dy": {"type": "null"},
+            "to_x": {"type": "null"},
+            "to_y": {"type": "null"},
+            "to_bbox": {"type": "null"},
+            "hold_ms": {"type": "null"},
+            "modifiers": {"maxItems": 0}
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "const": "drag"
+          }
+        }
+      },
+      "then": {
+        "allOf": [{"$ref": "#/$defs/drag_budget"}],
+        "required": [
+          "x",
+          "y",
+          "to_x",
+          "to_y"
+        ],
+        "properties": {
+          "duration_ms": { "default": 450 },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        }
+      }
     },
     "flight_path_preview": {
       "type": "object",
@@ -1050,6 +1230,12 @@
         "steps"
       ],
       "properties": {
+        "discarded_request_ids": {
+          "description": "Observe request IDs abandoned before consumption or used only for verification. Retire those requests, including late replies, before checking preview freshness. Never discard a planning observation.",
+          "type": "array", "maxItems": 32, "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "observation_id": {"type": "string", "minLength": 1, "description": "Opaque capture handle. Echo the consumed handle in previews and steps. Required with hello.requires_observation_id. Optional for legacy and simulation."},
         "plan_id": {
           "type": "string"
         },
@@ -1088,7 +1274,7 @@
       "additionalProperties": false
     },
     "execute_step": {
-      "description": "click/double_click/right_click use x,y. type sends text to the focused element and ignores x,y. hotkey uses key + modifiers. scroll uses x,y and dx,dy in points; dy > 0 scrolls the content down. Every execute_step gets exactly one execution_result. A malformed one gets execution_result(ok=false, error_code=BAD_REQUEST) when plan_id and step_id can be read, and an error message only when they cannot; never both.",
+      "description": "hover glides to x,y and dwells for duration_ms (default 300), without pressing. drag moves from x,y to to_x,to_y after hold_ms, over duration_ms. click/double_click/right_click use x,y. type sends text to the focused element and ignores x,y. hotkey uses key + modifiers. scroll uses x,y and dx,dy in points; dy > 0 scrolls the content down. Every execute_step gets exactly one execution_result. A malformed one gets execution_result(ok=false, error_code=BAD_REQUEST) when plan_id and step_id can be read, and an error message only when they cannot; never both.",
       "type": "object",
       "required": [
         "plan_id",
@@ -1096,6 +1282,7 @@
         "action"
       ],
       "properties": {
+        "observation_id": {"type": "string", "minLength": 1, "description": "Opaque capture handle. Echo the consumed handle in previews and steps. Required with hello.requires_observation_id. Optional for legacy and simulation."},
         "preview_id": {
           "type": "string",
           "description": "Envelope id of the approved preview. Required for reused plan ids."
@@ -1152,6 +1339,11 @@
         "risk_level": {
           "$ref": "#/$defs/risk_level"
         },
+        "include_post_ax_hash": {
+          "type": "boolean",
+          "default": true,
+          "description": "Set false to omit the optional post-step digest. The daemon still settles and checks focus."
+        },
         "confirmed": {
           "type": "boolean",
           "default": false,
@@ -1160,9 +1352,71 @@
         "field": {
           "$ref": "#/$defs/field_identity",
           "description": "Only with action type: the element the core verified this typing step's field on, in its last accepted look. When present, the daemon types only while the element that takes the keys matches it (field_identity), at dispatch and before every chunk; otherwise it refuses the step as focus_changed (execution_result USER_ABORT after user_confirm_plan approved=false, reason focus_changed). Absent: the daemon's own focus rules decide, as before."
+        },
+        "to_x": {
+          "type": "number"
+        },
+        "to_y": {
+          "type": "number"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 3000
+        },
+        "hold_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 80
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "else": {
+        "if": { "properties": { "action": { "const": "hover" } } },
+        "then": {
+          "required": ["x", "y"],
+          "properties": {
+            "duration_ms": {"default": 300, "maximum": 2000},
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "text": {"type": "null"},
+            "key": {"type": "null"},
+            "dx": {"type": "null"},
+            "dy": {"type": "null"},
+            "to_x": {"type": "null"},
+            "to_y": {"type": "null"},
+            "hold_ms": {"type": "null"},
+            "field": {"type": "null"},
+            "modifiers": {"maxItems": 0}
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "const": "drag"
+          }
+        }
+      },
+      "then": {
+        "allOf": [{"$ref": "#/$defs/drag_budget"}],
+        "required": [
+          "x",
+          "y",
+          "to_x",
+          "to_y"
+        ],
+        "properties": {
+          "duration_ms": { "default": 450 },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        }
+      }
     },
     "field_identity": {
       "description": "One accessibility element as an ax_tree in an observation listed it, copied from that node unchanged: every key is present, null when the node had none. The daemon reads the element that takes the keys the same way (identifier from kAXIdentifierAttribute, else AXDOMIdentifier; a generated Qt Quick identifier dropped) and accepts it only when identifier, role, subrole, title and description are all equal (null equals only null) and the frame's x, y, w and h each differ by less than 1 point (two missing frames are equal). The element that takes the keys is the focused element, the text box that owns a focused list option (a combobox), the single text field of a focused spin box (AXIncrementor), or, where the app reports only its window as focused, the text field still under the last click. Before each chunk of text, the element that takes the keys must be the very element accepted at dispatch (it may have grown as it was typed into), or one that matches this identity in the same window at the same place (an in-place editor that answers as a new object on every read).",
@@ -1282,7 +1536,7 @@
         "max_nodes": {
           "type": "integer",
           "minimum": 1,
-          "default": 600
+          "default": 1200
         }
       },
       "additionalProperties": false

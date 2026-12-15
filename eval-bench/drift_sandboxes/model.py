@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 SANDBOX_ROOT = Path(__file__).resolve().parent
-SANDBOX_NAMES = ("settings", "exporter", "modal_form", "toolbar_editor", "wizard")
+SANDBOX_NAMES = ("settings", "exporter", "modal_form", "toolbar_editor", "wizard", "board")
 
 DRIFT_TYPES = ("none", "moved", "renamed", "renamed_id", "popup", "combined")
 DRIFT_ALIASES = {"1": "combined", "true": "combined", "": "none", "0": "none"}
@@ -84,7 +84,7 @@ def task_steps(spec: dict) -> list[dict]:
 
 
 def target_ids(spec: dict) -> list[str]:
-    return [s["target"] for s in spec["steps"] if s.get("target")]
+    return [s[k] for s in spec["steps"] for k in ("target", "to_target") if s.get(k)]
 
 
 def expected_state(spec: dict) -> dict[str, Any]:
@@ -173,6 +173,7 @@ def resolve_view(spec: dict, drift: str | None = "none") -> dict[str, Any]:
             "visible_when": _merged_when(region_when.get(e.get("region"), {}), e.get("visible_when")),
             "bind": e.get("bind"),
             "value": e.get("value"),
+            "on_drop": copy.deepcopy(e.get("on_drop") or {}),
             "on_click": copy.deepcopy(e.get("on_click") or {}),
             "placeholder": e.get("placeholder"),
         }
@@ -305,6 +306,18 @@ class SandboxModel:
         self.state.update(copy.deepcopy(effect.get("set") or {}))
         if effect.get("beacon"):
             self.beacons.append(self.public_state())
+
+    def drag(self, source: str | None, destination: str | None) -> bool:
+        if self.popup_shown() or source not in self.elements or destination not in self.elements:
+            return False
+        start, end = self.elements[source], self.elements[destination]
+        effect = end["on_drop"]
+        if not self.is_visible(start) or not self.is_visible(end) or effect.get("from") != source:
+            return False
+        self.focus = None
+        self.select_all = False
+        self._apply(effect)
+        return True
 
     def click_key(self, key: str) -> bool:
         """Activate an element by key. Returns False when the click does nothing."""
@@ -467,14 +480,18 @@ def check_spec(spec: dict) -> list[str]:
         out.append("duplicate element ids")
     by_id = {e["id"]: e for e in spec["elements"]}
     if spec["target_ids"] != target_ids(spec):
-        out.append("target_ids does not match the click targets of steps, in order")
+        out.append("target_ids does not match the pointer targets of steps, in order")
     n_steps = len(spec["steps"])
     if not 3 <= n_steps <= 5:
         out.append(f"task has {n_steps} steps; the spec asks for 3 to 5")
     if not any(by_id.get(t, {}).get("kind") == "text" for t in target_ids(spec)):
         out.append("task has no text field")
     for s in spec["steps"]:
-        if s["action"] not in ("click", "type"):
+        if s["action"] == "drag":
+            end = by_id.get(s.get("to_target"), {})
+            if s.get("target") not in by_id or end.get("on_drop", {}).get("from") != s.get("target"):
+                out.append("drag needs a source and a matching drop target")
+        if s["action"] not in ("click", "type", "drag", "hover"):
             out.append(f"unsupported step action {s['action']}")
         if s.get("target") and s["target"] not in by_id:
             out.append(f"step target {s['target']} is not an element")

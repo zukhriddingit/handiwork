@@ -17,10 +17,10 @@ def tasks():
     return load_tasks()
 
 
-def test_original_suite_five_per_category(tasks):
+def test_host_suite_by_category(tasks):
     tasks = [t for t in tasks if not t.vm_only]
-    assert len(tasks) == 15
-    assert Counter(t.category for t in tasks) == {"native": 5, "dense": 5, "drift": 5}
+    assert len(tasks) == 16
+    assert Counter(t.category for t in tasks) == {"native": 5, "dense": 5, "drift": 6}
     assert {t.app for t in tasks if t.category == "native"} == {
         "Finder",
         "Preview",
@@ -36,7 +36,7 @@ def test_drift_tasks_run_in_both_modes_others_only_real(tasks):
     for t in tasks:
         assert t.modes == (["sim", "real"] if t.category == "drift" else ["real"]), t.id
     sim, skipped = select_tasks(tasks, "sim")
-    assert {t.category for t in sim} == {"drift"} and len(sim) == 5 and len(skipped) == len(tasks) - len(sim)
+    assert {t.category for t in sim} == {"drift"} and len(sim) == 6 and len(skipped) == len(tasks) - len(sim)
 
 
 def test_personal_apps_need_opt_in(tasks):
@@ -45,9 +45,9 @@ def test_personal_apps_need_opt_in(tasks):
         "native_notes_search",
         "native_calendar_month_view",
     }
-    assert not any(t.privacy_sensitive for t in real) and len(skipped) == len(tasks) - 13
+    assert not any(t.privacy_sensitive for t in real) and len(skipped) == len(tasks) - 14
     real_all, _ = select_tasks(tasks, "real", allow_personal_apps=True)
-    assert len(real_all) == 15
+    assert len(real_all) == 16
 
 
 def test_every_task_has_a_check_and_an_undo(tasks):

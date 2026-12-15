@@ -66,6 +66,20 @@ struct OverlayDesignTests {
         #expect(StepWording.chip(for: long).count < 45)
     }
 
+    @Test("drag chips keep modifiers, names and destinations without a doubled verb")
+    func dragWording() {
+        var step = PlanStep(stepID: "d", index: 1, action: .drag, label: "Drag iris.mp4 to V1", riskLevel: .safe)
+        #expect(StepWording.chip(for: step) == "Drag “iris.mp4 to V1”")
+        #expect(step.label == "Drag iris.mp4 to V1")
+        step.modifiers = [.alt]
+        step.label = "  DRAG   clip to V1 "
+        #expect(StepWording.chip(for: step) == "Drag ⌥“clip to V1”")
+        for name in ["Drag", "Dragster", "Clip 2"] {
+            step.label = name
+            #expect(StepWording.chip(for: step) == "Drag ⌥“\(name)”")
+        }
+    }
+
     @Test("agent states follow the halo and the plan's source")
     func states() {
         #expect(AgentState.from(halo: .executing, source: .compiledSkill) == .replaying)

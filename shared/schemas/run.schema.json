@@ -133,6 +133,8 @@
             "click",
             "double_click",
             "right_click",
+            "drag",
+            "hover",
             "type",
             "hotkey",
             "scroll"
@@ -176,14 +178,84 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Why the step failed. EFFECT_CHANGED: a replayed or repaired drag ran, but what it changed (the app's reported values, a timeline item's ends) is not what the drag changed when it was learned. The step row has ok false; the run stops with the same error and the repair is not saved."
         },
         "elapsed_ms": {
           "type": "number",
           "minimum": 0
+        },
+        "to_x": {
+          "type": "number"
+        },
+        "to_y": {
+          "type": "number"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 3000
+        },
+        "hold_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 80
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "cmd",
+              "shift",
+              "alt",
+              "ctrl",
+              "fn"
+            ]
+          }
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "else": {
+        "if": { "properties": { "action": { "const": "hover" } } },
+        "then": {
+          "required": ["x", "y"],
+          "properties": {
+            "duration_ms": {"default": 300, "maximum": 2000},
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "to_x": {"type": "null"},
+            "to_y": {"type": "null"},
+            "hold_ms": {"type": "null"},
+            "modifiers": {"maxItems": 0}
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "const": "drag"
+          }
+        }
+      },
+      "then": {
+        "allOf": [{"$ref": "ipc.schema.json#/$defs/drag_budget"}],
+        "required": [
+          "x",
+          "y",
+          "to_x",
+          "to_y"
+        ],
+        "properties": {
+          "duration_ms": { "default": 450 },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        }
+      }
     },
     "telemetry": {
       "type": "object",
@@ -233,6 +305,11 @@
         "healed_automatically": {
           "type": "boolean"
         },
+        "heals_saved": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Repairs patched into the stored skill. A repair counted in heals that could not be verified for the next replay (or was stopped, or ran with persist_heal false) is not saved and not counted here."
+        },
         "price_unknown": {
           "type": "boolean",
           "description": "True when any billed model in the run has no configured price; its calls then count as 0 in cost_usd."
@@ -276,7 +353,7 @@
             "string",
             "null"
           ],
-          "description": "Error code when the run failed, for example WRONG_APP when run_request.bundle_id did not match the frontmost app."
+          "description": "Error code when the run failed, for example WRONG_APP when run_request.bundle_id did not match the frontmost app, or EFFECT_CHANGED when a replayed or repaired drag did something other than its learned effect (see run_step.error_code)."
         },
         "skill_id": {
           "type": [
@@ -377,7 +454,7 @@
             "number",
             "null"
           ],
-          "description": "Mean Euclidean distance in points from each click to its ground-truth target center."
+          "description": "Mean distance in points to the intended centers for clicks and both drag endpoints."
         },
         "total_latency_ms": {
           "type": [
@@ -524,6 +601,10 @@
             "number",
             "null"
           ],
+          "minimum": 0
+        },
+        "drag_count": {
+          "type": "integer",
           "minimum": 0
         }
       },

@@ -2,7 +2,7 @@
 
 ## Stack
 - Python 3.12 managed with `uv` (`pyproject.toml`). Dependencies are already installed in `.venv`; add one only if you truly need it.
-- Core libs: `fastapi`, `uvicorn[standard]`, `pydantic>=2.9`, `httpx`, `pillow`, `imagehash`, `numpy`, `sqlite3`, `anthropic`, `openai`, `jsonschema`, `pytest`, `pytest-asyncio`, `ruff`.
+- Core libs: `fastapi`, `uvicorn[standard]`, `pydantic>=2.9`, `httpx`, `pillow`, `imagehash`, `numpy`, `sqlite3`, `anthropic`, `openai`, `jsonschema`, `jsonschema-rs`, `pytest`, `pytest-asyncio`, `ruff`.
 
 ## Directory Structure (`/agent-core/src/handiwork_core/`)
 - `main.py` — FastAPI app, WebSocket hub (`/ws`), health check (`/health`), run API (`/api/run`), skill library REST API (`/api/skills`), memory inspector (`/api/memory`), debug dashboard (`/dashboard`).
@@ -31,7 +31,7 @@
 `shared/schemas/` defines every message and API body: `ipc.schema.json`, `skill.schema.json`, `run.schema.json`, with examples in `shared/schemas/fixtures/`. Do not edit anything under `shared/`; if a field is missing, write it in `agent-core/SCHEMA_REQUESTS.md` and mention it in your report.
 
 1. **Server.** `uv run python -m handiwork_core` starts it. Listen on `127.0.0.1:${HANDIWORK_PORT:-18420}`. The daemon connects to `/ws` as a client and may disconnect and reconnect at any time. One daemon at a time; a new connection replaces the old one. Validate every inbound envelope against the schema and answer bad ones with an `error` message instead of raising.
-2. **Observations.** A `user_invoke` may carry an `observation`. Whenever the core needs a fresh look (after each executed step in a model loop, and before resolving a skill), send `observe_request` and await the `observation` whose `reply_to` matches, with a 5 second timeout.
+2. **Observations.** A `user_invoke` may carry an `observation`. Whenever the core needs a fresh look (after each executed step in a model loop, and before resolving a skill), send `observe_request` and await the `observation` whose `reply_to` matches, with a 10 second timeout (HANDIWORK_OBSERVATION_TIMEOUT_S).
 3. **Coordinates.** Everything is global top-left points. To place a mark on `window_b64`: `px = (X - window_frame.x) * window_image_size.w / window_frame.w` (same for y). To turn a model's normalized `(nx, ny)` on the window image into points: `X = window_frame.x + nx * window_frame.w`. Windows can sit at negative x (a display to the left of the main one); never clamp to zero.
 4. **Plans.** Before acting, send `flight_path_preview` and wait for `user_confirm_plan`. Set `auto_confirm` from the request's `autopilot`. If `approved` is false, stop and report. Then send `execute_step` messages one at a time, awaiting each `execution_result` (5 second ack timeout, hard rule 4). Send `confirmed: true` only when the user approved with `reason: "space"`.
 5. **Risk.** Label every step `safe`, `caution` or `destructive`. Anything that deletes, sends, pays, overwrites, empties, formats, or runs `rm` is `destructive`. When unsure between two levels, pick the higher. A destructive step is never sent with `confirmed: true` under autopilot.

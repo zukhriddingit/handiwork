@@ -34,10 +34,11 @@ TASKS = {task.id: task for task in load_tasks() if task.vm_only}
 def test_vm_gates_and_host_defaults():
     tasks = load_tasks()
     host, skipped = select_tasks(tasks, "real", allow_personal_apps=True)
-    assert len(host) == 15 and len(TASKS) >= 10
+    assert len(host) == 16 and len(TASKS) >= 10
     assert all("--vm" in reason for reason in skipped)
     guest, skipped = select_tasks(tasks, "real", vm=True)
-    assert guest == tasks and not skipped
+    assert guest == [task for task in tasks if task.check["type"] != "weekly_video"]
+    assert skipped and all("opt-in" in reason for reason in skipped)
     host_args = runner.parse_args(["--mode", "real"])
     assert not (host_args.vm or host_args.close_tabs or host_args.window_bounds or host_args.core_url)
     args = runner.parse_args(["--vm", "--mode", "real", "--drift-types", "appearance"])
@@ -180,6 +181,10 @@ class GuestCommands:
             self.shotcut = True
             self.windowless = self.windowless_launches > 0
             self.windowless_launches = max(0, self.windowless_launches - 1)
+            if not self.windowless and self.shotcut_log:
+                self.shotcut_log.parent.mkdir(parents=True, exist_ok=True)
+                with self.shotcut_log.open("a") as log:
+                    log.write(f'[Info] <MainWindow::open> "{argv[-1]}"\n')
         script = argv[-1]
         if "count windows of (first process whose unix id is" in script:
             return "1" if "unix id is 502)" in script and not getattr(self, "windowless", False) else "0"
@@ -206,15 +211,22 @@ def guest(tmp_path, monkeypatch):
     monkeypatch.setattr("time.sleep", lambda _: None)
     args = runner.parse_args(["--mode", "real", "--vm", "--results-dir", str(tmp_path)])
     r = runner.Runner(args, [])
+    # The synthetic codec has identity conversion. Still run picture verification.
+    monkeypatch.setattr("harness.fade_reference.render", lambda src, binary, decode, **kw: decode(src))
     commands = GuestCommands()
     r.macos = GuestMacOS(run=commands, close_tabs=True, spawn=lambda argv: commands.commands.append(argv))
     r.macos.services_dir = tmp_path / "Services"  # never the host's own Quick Actions
     r.macos.shotcut_support = tmp_path / "Shotcut"  # never the host's own Shotcut data
+    commands.shotcut_log = r.macos.shotcut_support / "shotcut-log.txt"
+    r.macos.crash_reporter_dir = tmp_path / "CrashReporter"
     yield r
     r.tmpdir.rmdir()
 
 
-@pytest.mark.parametrize("task_id", [k for k, v in TASKS.items() if not v.is_sandbox])
+# The weekly export has its own decoded-video test in test_weekly.py.
+@pytest.mark.parametrize(
+    "task_id", [k for k, v in TASKS.items() if not v.is_sandbox and v.check["type"] != "weekly_video"]
+)
 async def test_guest_postconditions_and_undo(guest, task_id):
     task = TASKS[task_id]
     cell = runner.Cell(task, runner.ARM_B, 3, task.drift_types[0], 0)
@@ -275,7 +287,7 @@ async def test_guest_postconditions_and_undo(guest, task_id):
         out = paths.inside_tmp(c["path"])
 
         def fade(seconds):
-            return lambda t: min(1.0, max(0.0, (10.0 - t) / seconds))
+            return lambda t: min(1.0, max(0.0, (299 - round(30 * t)) / (30 * seconds - 1)))
 
         if "fade_out" in c:
             seconds = float(c["fade_out"]["seconds"])
@@ -623,7 +635,7 @@ def test_fade_and_start_measures_tell_the_asked_export_from_others():
     clip = [pattern_frame(k) for k in range(300)]
 
     def faded(seconds, scale=1.0):
-        gains = [scale * min(1.0, max(0.0, (299 - i) / (30 * seconds))) for i in range(300)]
+        gains = [scale * min(1.0, max(0.0, (299 - i) / (30 * seconds - 1))) for i in range(300)]
         return [bytes(round(b * g) for b in f) for f, g in zip(clip, gains, strict=True)]
 
     m = fade_out_length(faded(2.0), clip, 10.0)
@@ -635,25 +647,26 @@ def test_fade_and_start_measures_tell_the_asked_export_from_others():
     assert not fade_out_ok(fade_out_length([], clip, 10.0), 2.0)  # nothing decoded
     dimmed = [bytes(b // 2 for b in f) if 100 <= i < 150 else f for i, f in enumerate(faded(2.0))]
     m = fade_out_length(dimmed, clip, 10.0)  # a right fade, and a dark stretch earlier
-    assert abs(m["seconds"] - 2.0) < 0.1 and not fade_out_ok(m, 2.0)
+    assert m["steady_spread"] > 0.45 and not fade_out_ok(m, 2.0)
     partial = [
         bytes(round(b * (0.4 + 0.6 * g)) for b in f)
         for f, g in zip(clip, [1.0] * 240 + [1 - i / 60 for i in range(60)], strict=True)
     ]
     m = fade_out_length(partial, clip, 10.0)  # fades steadily for 2 s, but only to 40%
-    assert abs(m["seconds"] - 2.0) <= 0.2 and 0.25 <= m["midpoint_ratio"] <= 0.75 and not fade_out_ok(m, 2.0)
+    assert m["last_ratio"] >= 0.4 and not fade_out_ok(m, 2.0)
     cut = clip[:240] + [bytes(len(clip[0]))] * 60
     m = fade_out_length(cut, clip, 10.0)  # 2 s of black at the end, but no fade
-    assert m["seconds"] == pytest.approx(2.0, abs=0.05) and not fade_out_ok(m, 2.0)
+    assert m["peak_step_multiple"] > 2.5 and not fade_out_ok(m, 2.0)
     flicker = [
         bytes(round(b * (g if i % 10 else min(1.0, g + 0.3))) for b in f)
         for i, (f, g) in enumerate(zip(clip, [1.0] * 240 + [1 - i / 60 for i in range(60)], strict=True))
     ]
     m = fade_out_length(flicker, clip, 10.0)  # brightens again inside the fade
     assert m["largest_rise"] > 0.05 and not fade_out_ok(m, 2.0)
-    # Measured on real Shotcut exports of the test clip (the calibration in the README).
+    # Historical summaries of real exports lack the reference and prefix
+    # evidence required by v3. Grade complete samples above and in fade_calibrate.
     real = {"last_ratio": 0.0, "brightest_after_end": None, "lowest_before_fade": 0.985, "largest_rise": 0.0}
-    assert fade_out_ok(
+    assert not fade_out_ok(
         {**real, "seconds": 1.967, "midpoint_ratio": 0.425, "off_line": 0.086, "worst_frame": 0.269}, 2.0
     )
     assert not fade_out_ok(
@@ -662,7 +675,7 @@ def test_fade_and_start_measures_tell_the_asked_export_from_others():
     # A step down to half and then black, the pictures scrambled, and bright frames after the end.
     step = clip[:240] + [bytes(b // 2 for b in f) for f in clip[240:285]] + [bytes(len(clip[0]))] * 15
     m = fade_out_length(step, clip, 10.0)
-    assert m["off_line"] > 0.2 and not fade_out_ok(m, 2.0)
+    assert m["peak_step_multiple"] > 2.5 and not fade_out_ok(m, 2.0)
     scrambled = faded(2.0)[:240] + [bytes(reversed(f)) for f in faded(2.0)[240:]]
     m = fade_out_length(scrambled, clip, 10.0)
     assert m["worst_frame"] > 0.4 and not fade_out_ok(m, 2.0)
@@ -681,6 +694,13 @@ def test_fade_and_start_measures_tell_the_asked_export_from_others():
     # Levels mapped as Shotcut's export maps them still match at the right offset.
     mapped = [bytes(16 + b * 219 // 255 for b in f) for f in clip[90:211]]
     assert best_offset(mapped, clip)[0] == 90
+
+
+def test_shotcut_drag_uses_export_checker():
+    task = TASKS["dense_shotcut_drag_fade"]
+    assert task.modes == ["real"] and task.check["type"] == "video_file"
+    assert task.check["fade_out"]["seconds"] == 3
+    assert task.drift_types == ["moved"]
 
 
 def test_shotcut_task_validation():
@@ -780,6 +800,41 @@ def test_shotcut_settings_and_autosaves_are_reset_for_each_run_and_restored(gues
     assert sorted(p.name for p in autosave.iterdir()) == ["Project.mlt"]  # the run's own is gone
     mac.do_step("restore_shotcut_settings", "Shotcut", {})  # setup never ran: nothing to restore
     assert run.prefs == {"autohide": "1", "layout.mode": "3"}
+
+
+@pytest.mark.parametrize("has_history", [True, False])
+def test_shotcut_crash_history_is_hidden_on_launch_and_restored_on_undo(guest, monkeypatch, has_history):
+    mac = guest.macos
+    folder = mac.crash_reporter_dir
+    folder.mkdir()
+    original = folder / "Shotcut_123.plist"
+    if has_history:
+        original.write_bytes(b"clone")
+    unrelated = folder / "ShotcutHelper_123.plist"
+    unrelated.write_bytes(b"other app")
+    ctx = {}
+    opened = {"path": "tmp/shotcut_x/clip.mp4", "export_folder": "tmp/shotcut_x"}
+    mac.do_step("make_video_fixture", {"path": opened["path"], "seconds": 10}, ctx)
+    mac.shotcut_window_waits = (0.01, 0.01)
+    mac.run.windowless_launches = 1
+    launch = mac.open_retrying
+
+    def launch_and_write_history(cmd):
+        assert not list(folder.glob("Shotcut_*.plist"))
+        assert unrelated.read_bytes() == b"other app"
+        launch(cmd)
+        original.write_bytes(b"run")
+        (folder / "Shotcut_456.plist").write_bytes(b"new id")
+
+    monkeypatch.setattr(mac, "open_retrying", launch_and_write_history)
+    mac.do_step("open_in_shotcut", opened, ctx)  # also checks the retry after a windowless launch
+    mac.do_step("open_in_shotcut", opened, ctx)
+    for _ in range(2):
+        mac.do_step("restore_shotcut_settings", "Shotcut", ctx)
+        expected = {unrelated: b"other app"}
+        if has_history:
+            expected[original] = b"clone"
+        assert {p: p.read_bytes() for p in folder.iterdir()} == expected
 
 
 def test_shotcut_that_will_not_quit_stops_the_undo(guest):
@@ -921,6 +976,50 @@ def test_a_run_made_autosave_is_never_kept_as_the_clones_own(guest):
     (autosave / "Untitled.mlt").write_text("<mlt/>")
     mac.do_step("restore_shotcut_settings", "Shotcut", ctx)
     assert not autosave.exists() and not kept.exists()
+
+
+@pytest.mark.parametrize("mode", ["append", "truncate", "rotate", "regrow", "shrink", "timeout"])
+def test_shotcut_waits_for_this_launch_and_clip_before_playback(guest, monkeypatch, mode):
+    mac, run = guest.macos, guest.macos.run
+    clip = paths.inside_tmp("tmp/shotcut_x/clip.mp4")
+    run.add_video(clip, 10)
+    log, run.shotcut_log = run.shotcut_log, None
+    log.parent.mkdir()
+    log.write_text(f'[old] <MainWindow::open> "{clip}"\n')
+    sleeps = []
+
+    def sleep(seconds):
+        if not run.shotcut:
+            return
+        sleeps.append(seconds)
+        if seconds == 12.5:
+            return
+        if mode in {"regrow", "shrink"}:
+            assert len(sleeps) <= 2
+            old = f'[old] <MainWindow::open> "{clip}"\n'
+            first = "" if mode == "regrow" else old + "[more]\n"
+            log.write_text(first if len(sleeps) == 1 else old)
+            return
+        if mode == "rotate":
+            log.rename(log.with_suffix(".old"))
+            log.write_text(log.with_suffix(".old").read_text())
+            return
+        if len(sleeps) == 1:
+            with log.open("a" if mode == "append" else "w") as stream:
+                stream.write(f'[new] <MainWindow::open> "{clip}.other"\n')
+        elif len(sleeps) == 2 and mode != "timeout":
+            with log.open("a") as stream:
+                stream.write(f'[new] <MainWindow::open> "{clip}"\n')
+
+    monkeypatch.setattr("time.sleep", sleep)
+    if mode == "timeout":
+        mac.shotcut_clip_wait_s = 0
+        with pytest.raises(RuntimeError, match="did not open .*clip.mp4"):
+            mac._open_in_shotcut(clip, clip.parent, {})
+        assert not sleeps
+    else:
+        mac._open_in_shotcut(clip, clip.parent, {})
+        assert sleeps == ([0.25, 12.5] if mode == "rotate" else [0.25, 0.25, 12.5])
 
 
 def test_a_windowless_shotcut_launch_is_retried_once(guest, monkeypatch):

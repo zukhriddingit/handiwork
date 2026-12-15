@@ -75,7 +75,15 @@ def click_error_px(
     dismiss = [c for c in (center(k) for k in (dismiss_keys or [])) if c is not None]
     errors: list[float] = []
     last: tuple[float, float] | None = None
-    for s in steps:
+    # A drag consumes two consecutive ground-truth targets.
+    points = []
+    for step in steps:
+        if step.get("action") == "drag":
+            points.extend({"action": "click", "x": step.get(p + "x"), "y": step.get(p + "y")}
+                          for p in ("", "to_"))
+        else:
+            points.append(step)
+    for s in points:
         if s.get("action") not in CLICK_ACTIONS or s.get("x") is None or s.get("y") is None:
             continue
         p = (float(s["x"]), float(s["y"]))
@@ -134,6 +142,7 @@ def build_row(
         "trial": trial,
         "success": bool(success),
         "click_error_px": click_error,
+        "drag_count": sum(s.get("action") == "drag" for s in (result or {}).get("steps", [])),
         "total_latency_ms": tel.get("total_latency_ms"),
         "vlm_calls": tel.get("vlm_calls"),
         "input_tokens": tel.get("input_tokens") if not tel.get("usage_unknown") else None,

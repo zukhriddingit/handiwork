@@ -331,6 +331,8 @@ def moved_away():
         ([look(True, rooted=True)], 1),  # the daemon now reports the sheet as the window
         ([look(False), look(True)], 2),  # a new control under the point, in the same window
         ([other_window()], 1),  # another window of the app
+        ([look(False, ax_tree_json={"nodes": []})], 3),  # no readable confirmation
+        ([look(False), look(False, ax_tree_json={"nodes": pane(False), "truncated": True})], 3),
         ([look(False) | {"ax_tree_json": {"nodes": []}}, look(False), moved_away()], 3),  # moved off
         # A Finder icon the model can choose by number (Codex: not one of the control roles).
         ([with_node(node(30, "AXImage", (-320, 155, 40, 14), 0, title="draft.txt", actions=["AXOpen"]))], 1),
@@ -349,7 +351,6 @@ async def test_the_look_was_behind_when_the_tree_changed_under_the_point(monkeyp
         (look(False), [look(False)], 3),  # nothing changed: three reads, then the click goes
         # The captured image's frame is a point off the tree's own window: the same window (Codex).
         (look(False, window_frame=FRAME | {"x": -481}), [look(False)], 3),
-        (look(False), [look(False) | {"ax_tree_json": {"nodes": []}}], 3),  # no tree to compare
         (look(True), [look(True)], 3),  # the sheet was already in the look
         (look(False), [shifted()], 3),  # a control a point off, still under the point (Codex)
         (look(False), [with_node(node(30, "AXStaticText", (-320, 155, 60, 14), 0, value="Off"))], 3),
@@ -630,7 +631,7 @@ def test_accept_clicked_by_its_point_is_swapped_like_one_clicked_by_number():
         "window_frame": {"x": 0, "y": 0, "w": 400, "h": 40},
         "ax_tree_json": {"nodes": [
             {"role": "AXButton", "title": t, "frame": {"x": x, "y": 10, "w": 80, "h": 20}} for t, x in buttons
-        ]},
+        ] + [{"role": "AXWindow"}]},
     }
     accept = {"action": "click", "ax_id": None, "x": 0.35, "y": 0.5, "label": "Accept", "dismiss": False}
     out = least_sharing(accept, screen)

@@ -4,7 +4,7 @@ import Foundation
 /// A physical input event as seen by Handiwork's passive event tap, in plain Sendable form.
 public struct TapEvent: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
-        case leftDown
+        case leftDown, leftDragged, leftUp
         case rightDown
         case keyDown
         case scroll
@@ -75,6 +75,11 @@ public struct RecorderCore: Sendable {
         public var dy: Double?
         /// Id of the tap event whose context (AX element, crop, window) describes this action.
         public var contextEventID: Int
+        var dropEventID: Int?
+        var toX: Double?
+        var toY: Double?
+        var durationMs: Int?
+        var holdMs: Int?
         var lastAt: TimeInterval
     }
 
@@ -92,6 +97,7 @@ public struct RecorderCore: Sendable {
 
     public struct Output: Sendable, Equatable {
         public var finalized: [Draft] = []
+        var discardedPressID: Int?
         /// Context the caller should capture right now for the event just handled.
         public var capture: Capture?
     }
@@ -104,6 +110,13 @@ public struct RecorderCore: Sendable {
     public private(set) var isRecording = false
     private var nextSeq = 0
     private var pending: Draft?
+    private var press: Draft?
+    private var movedAt: TimeInterval?
+
+    mutating func discardPress() -> Int? {
+        defer { press = nil; movedAt = nil }
+        return press?.contextEventID
+    }
     private var lastDoubleClick: (at: CGPoint, time: TimeInterval)?
 
     private let shortcuts: HotkeySettings
@@ -117,6 +130,7 @@ public struct RecorderCore: Sendable {
         guard !isRecording else { return }
         isRecording = true
         nextSeq = 0
+        press = nil
         pending = nil
     }
 
@@ -137,6 +151,7 @@ public struct RecorderCore: Sendable {
     /// Stops and returns whatever was still pending.
     public mutating func stop() -> [Draft] {
         guard isRecording else { return [] }
+        _ = discardPress()
         let out = flushPending()
         isRecording = false
         return out
@@ -181,7 +196,33 @@ public struct RecorderCore: Sendable {
         case .flagsChanged:
             return out
 
+        case .leftDragged, .leftUp:
+            guard var d = press, let x = d.x, let y = d.y else { return out }
+            if movedAt == nil, hypot(px - x, py - y) > 6 { movedAt = e.timestamp }
+            guard e.kind == .leftUp else { return out }
+            press = nil
+            guard let movedAt else {
+                out.finalized += flushPending()
+                pending = d
+                return out
+            }
+            guard x != px || y != py else {
+                out.discardedPressID = d.contextEventID
+                return out
+            }
+            out.finalized += flushPending()
+            d.actionType = .drag
+            d.dropEventID = e.id
+            d.toX = px
+            d.toY = py
+            let hold = min(1000, max(0, Int((movedAt - d.lastAt) * 1000)))
+            d.holdMs = hold
+            d.durationMs = min(Drag.maxTravel(hold: hold), max(100, Int((e.timestamp - movedAt) * 1000)))
+            out.capture = .pointer(e.location)
+            out.finalized.append(finalize(d))
+
         case .leftDown:
+            out.discardedPressID = discardPress()
             if var p = pending, p.actionType == .click, e.clickState >= 2,
                let x = p.x, let y = p.y, hypot(x - px, y - py) <= Double(doubleClickSlop),
                e.timestamp - p.lastAt <= doubleClickInterval {
@@ -200,7 +241,7 @@ public struct RecorderCore: Sendable {
             out.finalized += flushPending()
             var d = draft(.click, e, x: px, y: py)
             d.modifiers = Modifier.ordered(Set(e.modifiers).subtracting([.fn]))
-            pending = d
+            press = d
             out.capture = .pointer(e.location)
 
         case .rightDown:
@@ -211,6 +252,10 @@ public struct RecorderCore: Sendable {
             out.capture = .pointer(e.location)
 
         case .keyDown:
+            if e.keyCode == KeyCodes.escape, press != nil {
+                out.discardedPressID = discardPress()
+                return out
+            }
             let mods = Set(e.modifiers).subtracting([.fn])
             let isCommand = mods.contains(.cmd) || mods.contains(.ctrl)
             let named = KeyCodes.isNamedKey(e.keyCode)

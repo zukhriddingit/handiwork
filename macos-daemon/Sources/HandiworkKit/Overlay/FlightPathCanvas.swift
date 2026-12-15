@@ -209,6 +209,26 @@ struct OverlayRenderer {
         var obstacles = markers.enumerated().filter { !$0.element.inherited }.map { anchors[$0.offset] }
         let age = now.timeIntervalSince(model.previewSince)
 
+        // A drag is one numbered gesture. Its connector runs through the actual grip and drop.
+        func drawDrag(_ i: Int) -> CGPoint? {
+            let m = markers[i]
+            guard let step = steps[m.stepID], let drop = step.dropPoint else { return nil }
+            let end = model.mapper.localPoint(drop, inScreenAt: screenIndex)
+            let box = step.toBBox.map { model.mapper.localRect($0.cgRect, inScreenAt: screenIndex) }
+                ?? CGRect(x: end.x - 9, y: end.y - 9, width: 18, height: 18)
+            obstacles.append(box)
+            drawTarget(&ctx, box, color: color(m), snap: 1)
+            var path = Path()
+            path.move(to: m.point)
+            path.addLine(to: end)
+            ctx.stroke(path, with: .color(color(m)), style: StrokeStyle(lineWidth: 3, dash: [6, 3]))
+            for point in [m.point, end] {
+                ctx.stroke(Path(ellipseIn: CGRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10)),
+                           with: .color(color(m)), lineWidth: 2)
+            }
+            return end
+        }
+
         if let active, model.halo == .thinking {
             // The model is choosing the next step: this plan's steps so far read as done.
             for (i, m) in markers.enumerated() where i <= active && !m.inherited {
@@ -231,6 +251,7 @@ struct OverlayRenderer {
             let m = markers[active]
             let snap = min(1, max(0, now.timeIntervalSince(model.activeSince) / 0.2))
             if !m.inherited {
+                _ = drawDrag(active)
                 drawTarget(&ctx, anchors[active], color: color(m), snap: snap)
             }
             if let step = steps[m.stepID] {
@@ -253,7 +274,7 @@ struct OverlayRenderer {
                 line.opacity = 0.45 * appear
                 line.stroke(connector(from: a, to: dot), with: .color(accent), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
             }
-            previous = dot
+            previous = drawDrag(i) ?? dot
         }
         // A target-less step (typing, keys) joins the chip of the step before it.
         var chipText: [Int: String] = [:]

@@ -30,6 +30,7 @@ public struct HelloPayload: Codable, Sendable, Equatable {
     public var daemonVersion: String
     public var axTrusted: Bool
     public var screenCaptureOK: Bool
+    public var requiresObservationID: Bool?
     public var autopilotAllowed: Bool? // Absent in pre-release fixtures.
     public var screens: [ScreenInfo]
 
@@ -38,6 +39,7 @@ public struct HelloPayload: Codable, Sendable, Equatable {
         self.axTrusted = axTrusted
         self.screenCaptureOK = screenCaptureOK
         self.screens = screens
+        self.requiresObservationID = true
         self.autopilotAllowed = autopilotAllowed
     }
 
@@ -46,6 +48,7 @@ public struct HelloPayload: Codable, Sendable, Equatable {
         case axTrusted = "ax_trusted"
         case screenCaptureOK = "screen_capture_ok"
         case screens
+        case requiresObservationID = "requires_observation_id"
         case autopilotAllowed = "autopilot_allowed"
     }
 }
@@ -174,6 +177,8 @@ public struct ObservationPayload: Codable, Sendable, Equatable {
     public var cursor: IPCPoint
     /// The front window's number in the window server (`window_number`): two windows of one app
     /// that share a title and a frame still differ here.
+    public var capturedPID: pid_t?
+    public var observationID: String?
     public var windowNumber: Int?
     public var pageOrigin: String?
 
@@ -181,7 +186,8 @@ public struct ObservationPayload: Codable, Sendable, Equatable {
         bundleID: String, appName: String? = nil, windowTitle: String? = nil, windowFrame: IPCRect? = nil,
         axTreeJSON: AXTree? = nil, windowB64: String? = nil, windowImageSize: IPCSize? = nil,
         cropB64: String? = nil, cropFrame: IPCRect? = nil, imageMediaType: ImageMediaType? = nil,
-        screenScale: Double, cursor: IPCPoint, windowNumber: Int? = nil, pageOrigin: String? = nil
+        screenScale: Double, cursor: IPCPoint, windowNumber: Int? = nil, pageOrigin: String? = nil,
+        capturedPID: pid_t? = nil, observationID: String? = nil
     ) {
         self.bundleID = bundleID
         self.appName = appName
@@ -196,6 +202,8 @@ public struct ObservationPayload: Codable, Sendable, Equatable {
         self.screenScale = screenScale
         self.cursor = cursor
         self.windowNumber = windowNumber
+        self.capturedPID = capturedPID
+        self.observationID = observationID
         self.pageOrigin = pageOrigin
     }
 
@@ -204,6 +212,8 @@ public struct ObservationPayload: Codable, Sendable, Equatable {
         case appName = "app_name"
         case windowTitle = "window_title"
         case windowFrame = "window_frame"
+        case capturedPID = "captured_pid"
+        case observationID = "observation_id"
         case windowNumber = "window_number"
         case pageOrigin = "page_origin"
         case axTreeJSON = "ax_tree_json"
@@ -231,6 +241,8 @@ public struct ObservationPayload: Codable, Sendable, Equatable {
         try c.encode(JSONSafe.number(screenScale), forKey: .screenScale)
         try c.encode(cursor, forKey: .cursor)
         try c.encode(pageOrigin, forKey: .pageOrigin)
+        try c.encodeIfPresent(capturedPID, forKey: .capturedPID)
+        try c.encodeIfPresent(observationID, forKey: .observationID)
         try c.encodeIfPresent(windowNumber.map { max(0, $0) }, forKey: .windowNumber)
     }
 }
@@ -356,9 +368,16 @@ public struct RecordedActionPayload: Codable, Sendable, Equatable {
     public var modifiers: [Modifier]
     public var dx: Double?
     public var dy: Double?
+    public var toX: Double?
+    public var toY: Double?
+    public var durationMs: Int?
+    public var holdMs: Int?
     public var axSelector: AXSelector?
     public var axNode: AXNode?
     public var anchorCropB64: String?
+    public var toAXSelector: AXSelector?
+    public var toAXNode: AXNode?
+    public var toAnchorCropB64: String?
     public var bundleID: String
     public var windowTitle: String?
     public var windowFrame: IPCRect?
@@ -367,6 +386,8 @@ public struct RecordedActionPayload: Codable, Sendable, Equatable {
     public init(
         seq: Int, actionType: ActionType, x: Double? = nil, y: Double? = nil, key: String? = nil,
         text: String? = nil, modifiers: [Modifier] = [], dx: Double? = nil, dy: Double? = nil,
+        toX: Double? = nil, toY: Double? = nil, durationMs: Int? = nil, holdMs: Int? = nil,
+        toAXSelector: AXSelector? = nil, toAXNode: AXNode? = nil, toAnchorCropB64: String? = nil,
         axSelector: AXSelector? = nil, axNode: AXNode? = nil, anchorCropB64: String? = nil,
         bundleID: String, windowTitle: String? = nil, windowFrame: IPCRect? = nil, pageOrigin: String? = nil
     ) {
@@ -379,9 +400,16 @@ public struct RecordedActionPayload: Codable, Sendable, Equatable {
         self.modifiers = modifiers
         self.dx = dx
         self.dy = dy
+        self.toX = toX
+        self.toY = toY
+        self.durationMs = durationMs
+        self.holdMs = holdMs
         self.axSelector = axSelector
         self.axNode = axNode
         self.anchorCropB64 = anchorCropB64
+        self.toAXSelector = toAXSelector
+        self.toAXNode = toAXNode
+        self.toAnchorCropB64 = toAnchorCropB64
         self.bundleID = bundleID
         self.windowTitle = windowTitle
         self.windowFrame = windowFrame
@@ -392,9 +420,11 @@ public struct RecordedActionPayload: Codable, Sendable, Equatable {
         case seq
         case actionType = "action_type"
         case x, y, key, text, modifiers, dx, dy
+        case toX = "to_x", toY = "to_y", durationMs = "duration_ms", holdMs = "hold_ms"
         case axSelector = "ax_selector"
         case axNode = "ax_node"
         case anchorCropB64 = "anchor_crop_b64"
+        case toAXSelector = "to_ax_selector", toAXNode = "to_ax_node", toAnchorCropB64 = "to_anchor_crop_b64"
         case bundleID = "bundle_id"
         case windowTitle = "window_title"
         case windowFrame = "window_frame"
@@ -412,9 +442,16 @@ public struct RecordedActionPayload: Codable, Sendable, Equatable {
         modifiers = try c.decodeIfPresent([Modifier].self, forKey: .modifiers) ?? []
         dx = try c.decodeIfPresent(Double.self, forKey: .dx)
         dy = try c.decodeIfPresent(Double.self, forKey: .dy)
+        toX = try c.decodeIfPresent(Double.self, forKey: .toX)
+        toY = try c.decodeIfPresent(Double.self, forKey: .toY)
+        durationMs = c.contains(.durationMs) ? try c.decode(Int.self, forKey: .durationMs) : nil
+        holdMs = c.contains(.holdMs) ? try c.decode(Int.self, forKey: .holdMs) : nil
         axSelector = try c.decodeIfPresent(AXSelector.self, forKey: .axSelector)
         axNode = try c.decodeIfPresent(AXNode.self, forKey: .axNode)
         anchorCropB64 = try c.decodeIfPresent(String.self, forKey: .anchorCropB64)
+        toAXSelector = try c.decodeIfPresent(AXSelector.self, forKey: .toAXSelector)
+        toAXNode = try c.decodeIfPresent(AXNode.self, forKey: .toAXNode)
+        toAnchorCropB64 = try c.decodeIfPresent(String.self, forKey: .toAnchorCropB64)
         bundleID = try c.decode(String.self, forKey: .bundleID)
         windowTitle = try c.decodeIfPresent(String.self, forKey: .windowTitle)
         pageOrigin = try c.decodeIfPresent(String.self, forKey: .pageOrigin)
@@ -435,6 +472,13 @@ public struct RecordedActionPayload: Codable, Sendable, Equatable {
         try c.encode(axSelector, forKey: .axSelector)
         try c.encode(axNode?.detached, forKey: .axNode)
         try c.encode(anchorCropB64, forKey: .anchorCropB64)
+        try c.encode(toAXSelector, forKey: .toAXSelector)
+        try c.encode(toAXNode?.detached, forKey: .toAXNode)
+        try c.encode(toAnchorCropB64, forKey: .toAnchorCropB64)
+        try c.encodeIfPresent(toX, forKey: .toX)
+        try c.encodeIfPresent(toY, forKey: .toY)
+        try c.encodeIfPresent(durationMs, forKey: .durationMs)
+        try c.encodeIfPresent(holdMs, forKey: .holdMs)
         try c.encode(bundleID, forKey: .bundleID)
         try c.encode(windowTitle, forKey: .windowTitle)
         try c.encode(pageOrigin, forKey: .pageOrigin)
@@ -517,17 +561,27 @@ public struct PlanStep: Codable, Sendable, Equatable {
     public var modifiers: [Modifier]?
     public var dx: Double?
     public var dy: Double?
+    public var toX: Double?
+    public var toY: Double?
+    public var durationMs: Int?
+    public var holdMs: Int?
     /// 1-based number drawn on the reticle.
     public var index: Int
     public var x: Double?
     public var y: Double?
     public var bbox: IPCRect?
+    public var toBBox: IPCRect?
+    var dropPoint: CGPoint? {
+        guard action == .drag, let toX, let toY else { return nil }
+        return CGPoint(x: toX, y: toY)
+    }
     public var action: ActionType
     public var label: String
     public var riskLevel: RiskLevel
 
     public init(
         stepID: String, index: Int, x: Double? = nil, y: Double? = nil, bbox: IPCRect? = nil,
+        toX: Double? = nil, toY: Double? = nil, toBBox: IPCRect? = nil, durationMs: Int? = nil, holdMs: Int? = nil,
         action: ActionType, label: String, riskLevel: RiskLevel
     ) {
         self.stepID = stepID
@@ -535,6 +589,11 @@ public struct PlanStep: Codable, Sendable, Equatable {
         self.x = x
         self.y = y
         self.bbox = bbox
+        self.toBBox = toBBox
+        self.toX = toX
+        self.toY = toY
+        self.durationMs = durationMs
+        self.holdMs = holdMs
         self.action = action
         self.label = label
         self.riskLevel = riskLevel
@@ -542,7 +601,9 @@ public struct PlanStep: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case stepID = "step_id"
+        case toBBox = "to_bbox"
         case index, x, y, bbox, action, label, text, key, modifiers, dx, dy
+        case toX = "to_x", toY = "to_y", durationMs = "duration_ms", holdMs = "hold_ms"
         case riskLevel = "risk_level"
     }
 
@@ -568,6 +629,8 @@ public struct PlanStep: Codable, Sendable, Equatable {
 }
 
 public struct FlightPathPreviewPayload: Codable, Sendable, Equatable {
+    public var discardedRequestIDs: [String]?
+    public var observationID: String?
     public var planID: String
     public var source: PlanSource
     public var estimatedMs: Double?
@@ -585,6 +648,8 @@ public struct FlightPathPreviewPayload: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case discardedRequestIDs = "discarded_request_ids"
+        case observationID = "observation_id"
         case planID = "plan_id"
         case source
         case estimatedMs = "estimated_ms"
@@ -595,6 +660,16 @@ public struct FlightPathPreviewPayload: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.discardedRequestIDs) {
+            let ids = try c.decode([String].self, forKey: .discardedRequestIDs)
+            guard ids.count <= 32, ids.allSatisfy({ !$0.isEmpty }), Set(ids).count == ids.count else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .discardedRequestIDs, in: c,
+                    debugDescription: "Expected at most 32 distinct nonempty request IDs")
+            }
+            discardedRequestIDs = ids
+        }
+        observationID = try c.decodeIfPresent(String.self, forKey: .observationID)
         planID = try c.decode(String.self, forKey: .planID)
         source = try c.decode(PlanSource.self, forKey: .source)
         estimatedMs = try c.decodeIfPresent(Double.self, forKey: .estimatedMs)
@@ -609,6 +684,7 @@ public struct FlightPathPreviewPayload: Codable, Sendable, Equatable {
 }
 
 public struct ExecuteStepPayload: Codable, Sendable, Equatable {
+    public var observationID: String?
     public var previewID: String?
     public var planID: String
     public var stepID: String
@@ -620,10 +696,15 @@ public struct ExecuteStepPayload: Codable, Sendable, Equatable {
     public var modifiers: [Modifier]
     public var dx: Double?
     public var dy: Double?
+    public var toX: Double?
+    public var toY: Double?
+    public var durationMs: Int?
+    public var holdMs: Int?
     /// Absent in the message means `safe`.
     public var riskLevel: RiskLevel
     /// Absent in the message means `false`.
     public var confirmed: Bool
+    public var includePostAXHash = true
     /// A typing step only: the element the core verified the step's field on (`field_identity`).
     /// When present, typing goes only into the element that matches it.
     public var field: FieldIdentity?
@@ -631,7 +712,8 @@ public struct ExecuteStepPayload: Codable, Sendable, Equatable {
     public init(
         planID: String, stepID: String, action: ActionType, x: Double? = nil, y: Double? = nil,
         text: String? = nil, key: String? = nil, modifiers: [Modifier] = [], dx: Double? = nil,
-        dy: Double? = nil, riskLevel: RiskLevel = .safe, confirmed: Bool = false, field: FieldIdentity? = nil
+        dy: Double? = nil, toX: Double? = nil, toY: Double? = nil, durationMs: Int? = nil, holdMs: Int? = nil,
+        riskLevel: RiskLevel = .safe, confirmed: Bool = false, field: FieldIdentity? = nil
     ) {
         self.planID = planID
         self.stepID = stepID
@@ -643,23 +725,31 @@ public struct ExecuteStepPayload: Codable, Sendable, Equatable {
         self.modifiers = modifiers
         self.dx = dx
         self.dy = dy
+        self.toX = toX
+        self.toY = toY
+        self.durationMs = durationMs
+        self.holdMs = holdMs
         self.riskLevel = riskLevel
         self.confirmed = confirmed
         self.field = field
     }
 
     enum CodingKeys: String, CodingKey {
+        case observationID = "observation_id"
         case planID = "plan_id"
         case stepID = "step_id"
         case previewID = "preview_id"
         case action, x, y, text, key, modifiers, dx, dy
+        case toX = "to_x", toY = "to_y", durationMs = "duration_ms", holdMs = "hold_ms"
         case riskLevel = "risk_level"
         case confirmed, field
+        case includePostAXHash = "include_post_ax_hash"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         previewID = try c.decodeIfPresent(String.self, forKey: .previewID)
+        observationID = try c.decodeIfPresent(String.self, forKey: .observationID)
         planID = try c.decode(String.self, forKey: .planID)
         stepID = try c.decode(String.self, forKey: .stepID)
         action = try c.decode(ActionType.self, forKey: .action)
@@ -670,9 +760,19 @@ public struct ExecuteStepPayload: Codable, Sendable, Equatable {
         modifiers = try c.decodeIfPresent([Modifier].self, forKey: .modifiers) ?? []
         dx = try c.decodeIfPresent(Double.self, forKey: .dx)
         dy = try c.decodeIfPresent(Double.self, forKey: .dy)
+        toX = try c.decodeIfPresent(Double.self, forKey: .toX)
+        toY = try c.decodeIfPresent(Double.self, forKey: .toY)
+        durationMs = c.contains(.durationMs) ? try c.decode(Int.self, forKey: .durationMs) : nil
+        holdMs = c.contains(.holdMs) ? try c.decode(Int.self, forKey: .holdMs) : nil
         riskLevel = try c.decodeIfPresent(RiskLevel.self, forKey: .riskLevel) ?? .safe
         confirmed = try c.decodeIfPresent(Bool.self, forKey: .confirmed) ?? false
+        if c.contains(.includePostAXHash) {
+            includePostAXHash = try c.decode(Bool.self, forKey: .includePostAXHash)
+        }
         field = try c.decodeIfPresent(FieldIdentity.self, forKey: .field)
+        if action == .drag || action == .hover, let problem = StepValidator.problem(with: self) {
+            throw DecodingError.dataCorruptedError(forKey: .action, in: c, debugDescription: problem)
+        }
     }
 
     public var point: IPCPoint? {
@@ -779,7 +879,7 @@ public struct CursorHaloStatePayload: Codable, Sendable, Equatable {
 public struct ObserveRequestPayload: Codable, Sendable, Equatable {
     public static let defaultInclude: [ObserveInclude] = [.axTree, .window, .crop]
     public static let defaultMaxDepth = 40
-    public static let defaultMaxNodes = 600
+    public static let defaultMaxNodes = 1200
 
     public var include: [ObserveInclude]
     public var maxDepth: Int

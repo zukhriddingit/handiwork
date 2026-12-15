@@ -186,6 +186,7 @@ def test_all_the_words_set_the_risk_not_the_shortened_label():
 def test_only_a_click_is_named_by_the_words_under_it():
     words = dict(role="AXStaticText", value="Delete account")
     scroll = click(0, 222, 442, words, ["AXGroup"], [None]) | dict(action_type="scroll", dy=-40)
+    scroll["window_frame"] = dict(x=0, y=100, w=1024, h=700)
     saved = step(scroll)
     assert saved["label"] == "scroll" and saved["risk_level"] != "destructive"
 

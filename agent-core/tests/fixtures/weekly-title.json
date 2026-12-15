@@ -1,0 +1,52 @@
+[
+  {
+    "idx": 43,
+    "parent": 0,
+    "role": "AXTextField",
+    "frame": {
+      "h": 91,
+      "w": 339,
+      "x": 78,
+      "y": 372
+    },
+    "enabled": true,
+    "value": "#timecode#"
+  },
+  {
+    "idx": 44,
+    "parent": 0,
+    "role": "AXScrollBar",
+    "frame": {
+      "h": 16,
+      "w": 384,
+      "x": 0,
+      "y": 398
+    },
+    "enabled": true
+  },
+  {
+    "idx": 45,
+    "parent": 0,
+    "role": "AXScrollBar",
+    "frame": {
+      "h": 63,
+      "w": 16,
+      "x": 384,
+      "y": 335
+    },
+    "enabled": true
+  },
+  {
+    "idx": 59,
+    "parent": 0,
+    "role": "AXGroup",
+    "frame": {
+      "h": 27,
+      "w": 400,
+      "x": 0,
+      "y": 414
+    },
+    "enabled": true,
+    "title": "Filters"
+  }
+]

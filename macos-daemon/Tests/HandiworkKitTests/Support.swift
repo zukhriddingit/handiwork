@@ -134,9 +134,17 @@ final class FakeProbe: PhysicalInputProbe, @unchecked Sendable {
     private let lock = NSLock()
     private var _cursor: CGPoint
     let latch = TakeoverLatch(available: true)
-    var simulatedFocus: InputFocus? = InputFocus(pid: 1, window: "window" as CFString, field: "field" as CFString, recordable: true)
+    private var _simulatedFocus: InputFocus? = InputFocus(pid: 1, window: "window" as CFString, field: "field" as CFString, recordable: true)
+    var simulatedFocus: InputFocus? {
+        get { lock.withLock { _simulatedFocus } }
+        set { lock.withLock { _simulatedFocus = newValue } }
+    }
     /// What a hit test at a point finds, when it differs from the focused field (nil: the same).
-    var simulatedPointFocus: InputFocus?
+    private var _simulatedPointFocus: InputFocus?
+    var simulatedPointFocus: InputFocus? {
+        get { lock.withLock { _simulatedPointFocus } }
+        set { lock.withLock { _simulatedPointFocus = newValue } }
+    }
     /// The next this many hit tests at a point read nothing, as AX does for a moment after a scroll.
     var unreadablePointReads: Int {
         get { lock.withLock { _unreadable } }
@@ -145,9 +153,17 @@ final class FakeProbe: PhysicalInputProbe, @unchecked Sendable {
     private var _unreadable = 0
     /// The default button `returnTarget` reports (what the real probe reads from AX only for a
     /// Return decision); nil leaves the focus as it is.
-    var defaultButtonOnReturn: String?
+    private var _defaultButtonOnReturn: String?
+    var defaultButtonOnReturn: String? {
+        get { lock.withLock { _defaultButtonOnReturn } }
+        set { lock.withLock { _defaultButtonOnReturn = newValue } }
+    }
     /// Runs on every `returnTarget` read (to simulate input arriving during those AX calls).
-    var onReturnTarget: (@Sendable () -> Void)?
+    private var _onReturnTarget: (@Sendable () -> Void)?
+    var onReturnTarget: (@Sendable () -> Void)? {
+        get { lock.withLock { _onReturnTarget } }
+        set { lock.withLock { _onReturnTarget = newValue } }
+    }
     func returnTarget(_ focus: InputFocus?) -> InputFocus? {
         onReturnTarget?()
         guard var focus, let button = defaultButtonOnReturn else { return focus }
@@ -155,12 +171,29 @@ final class FakeProbe: PhysicalInputProbe, @unchecked Sendable {
         return focus
     }
     /// Runs on every read of the focused element (not hit tests), with the read's count.
-    var onFocusRead: (@Sendable (Int) -> Void)?
+    private var _onFocusRead: (@Sendable (Int) -> Void)?
+    var onFocusRead: (@Sendable (Int) -> Void)? {
+        get { lock.withLock { _onFocusRead } }
+        set { lock.withLock { _onFocusRead = newValue } }
+    }
     private var focusReads = 0
     /// Runs on every hit test at a point, with its count; what it returns, if anything, is found.
-    var onPointRead: (@Sendable (Int) -> InputFocus?)?
+    private var _onPointRead: (@Sendable (Int) -> InputFocus?)?
+    var onPointRead: (@Sendable (Int) -> InputFocus?)? {
+        get { lock.withLock { _onPointRead } }
+        set { lock.withLock { _onPointRead = newValue } }
+    }
     private var pointReads = 0
     var pointReadCount: Int { lock.withLock { pointReads } }
+    /// Answers `dropText` (the inert-text proof) with the limit it was given; nil: unread.
+    private var _onDropText: (@Sendable (InputFocus, CGPoint, Duration) -> DropText?)?
+    var onDropText: (@Sendable (InputFocus, CGPoint, Duration) -> DropText?)? {
+        get { lock.withLock { _onDropText } }
+        set { lock.withLock { _onDropText = newValue } }
+    }
+    func dropText(_ drop: InputFocus, at point: CGPoint, within limit: Duration) -> DropText? {
+        onDropText?(drop, point, limit)
+    }
     func focus(at point: CGPoint?) -> InputFocus? {
         if point == nil, let hook = onFocusRead {
             hook(lock.withLock { () -> Int in
@@ -184,7 +217,11 @@ final class FakeProbe: PhysicalInputProbe, @unchecked Sendable {
     }
     private var _esc = false
     /// Optional hook run on every cursor read (to simulate the user moving the mouse mid-glide).
-    var onRead: (@Sendable (Int) -> CGPoint?)?
+    private var _onRead: (@Sendable (Int) -> CGPoint?)?
+    var onRead: (@Sendable (Int) -> CGPoint?)? {
+        get { lock.withLock { _onRead } }
+        set { lock.withLock { _onRead = newValue } }
+    }
     private var reads = 0
 
     init(cursor: CGPoint = .zero) {
@@ -204,7 +241,7 @@ final class FakeProbe: PhysicalInputProbe, @unchecked Sendable {
     func cursorLocation() -> CGPoint {
         let (n, hook) = lock.withLock { () -> (Int, (@Sendable (Int) -> CGPoint?)?) in
             reads += 1
-            return (reads, onRead)
+            return (reads, _onRead)
         }
         if let hook, let p = hook(n) { cursor = p }
         return cursor
@@ -213,11 +250,16 @@ final class FakeProbe: PhysicalInputProbe, @unchecked Sendable {
     func isEscapeDown() -> Bool { escape }
 
     /// Menu titles the fake screen shows under any point; pressed ones are recorded.
-    var menuTitles: [String] = []
-    private(set) var pressedMenus: [String] = []
+    private var _menuTitles: [String] = []
+    var menuTitles: [String] {
+        get { lock.withLock { _menuTitles } }
+        set { lock.withLock { _menuTitles = newValue } }
+    }
+    private var _pressedMenus: [String] = []
+    var pressedMenus: [String] { lock.withLock { _pressedMenus } }
     func pressMenuItem(at point: CGPoint, label: String) -> Bool {
         guard let title = menuTitles.first(where: { MenuMatch.matches(title: $0, label: label) }) else { return false }
-        lock.withLock { pressedMenus.append(title) }
+        lock.withLock { _pressedMenus.append(title) }
         return true
     }
 }
@@ -241,6 +283,7 @@ final class RecordingPoster: EventPosting, @unchecked Sendable {
         if failAll { return false }
         lock.withLock { _events.append(event) }
         afterPost?(event)
+        if case .leftDragged(let p, _) = event { probe.cursor = p }
         if case .mouseMove(let p) = event { probe.cursor = p }
         return true
     }
@@ -248,6 +291,8 @@ final class RecordingPoster: EventPosting, @unchecked Sendable {
 
 @MainActor
 final class FakeSink: MessageSink {
+    var emergency: (@Sendable (OutboundEnvelope) -> Void)?
+    func deadlineSender() -> (@Sendable (OutboundEnvelope) -> Void)? { emergency }
     var sent: [OutboundEnvelope] = []
     func send(_ envelope: OutboundEnvelope) { sent.append(envelope) }
 
@@ -265,27 +310,37 @@ final class FakeSink: MessageSink {
 @MainActor
 final class FakeObserver: ObservationProviding {
     var frontmostApp: (bundleID: String, name: String?)? = ("com.example.editor", "Editor")
+    var beforeObservation: (() async -> Void)?
+    var observedPID = 1
     var observeCalls: [(Set<ObserveInclude>, Int, Int)] = []
     var hash: String? = "abcdef0123456789"
     var snapshot = CursorSnapshot(bundleID: "com.example.app", appName: "Example", windowTitle: "Doc", hit: nil)
 
     func observe(include: Set<ObserveInclude>, maxDepth: Int, maxNodes: Int) async -> ObservationPayload {
         observeCalls.append((include, maxDepth, maxNodes))
+        var tree = include.contains(.axTree) ? FixtureFactory.tree() : nil
+        let pid = pid_t(observedPID)
+        tree?.pid = observedPID
+        await beforeObservation?()
         return ObservationPayload(
             bundleID: "com.example.app", appName: "Example", windowTitle: "Doc",
             windowFrame: IPCRect(x: 0, y: 0, w: 100, h: 100),
-            axTreeJSON: include.contains(.axTree) ? FixtureFactory.tree() : nil,
+            axTreeJSON: tree,
             windowB64: include.contains(.window) ? "AAAA" : nil,
             windowImageSize: include.contains(.window) ? IPCSize(w: 100, h: 100) : nil,
             cropB64: include.contains(.crop) ? "AAAA" : nil,
             cropFrame: include.contains(.crop) ? IPCRect(x: 0, y: 0, w: 512, h: 512) : nil,
             imageMediaType: include.isDisjoint(with: [.window, .crop]) ? nil : .jpeg,
-            screenScale: 1, cursor: IPCPoint(x: 1, y: 2)
+            screenScale: 1, cursor: IPCPoint(x: 1, y: 2), capturedPID: pid
         )
     }
 
     func cursorSnapshot(at p: CGPoint) async -> CursorSnapshot { snapshot }
-    func focusedWindowHash() async -> String? { hash }
+    var beforeHash: (() async -> Void)?
+    func focusedWindowHash() async -> String? {
+        await beforeHash?()
+        return hash
+    }
 
     var recordingPage = TargetPage.outside
     var windowPage: String?
@@ -423,12 +478,24 @@ struct Harness {
             sink: sink, observer: observer, actuator: actuator, overlay: headless ? NullOverlay() as any OverlayPresenting : overlay, hotkeys: hotkeys,
             permissions: permissions, screens: FakeScreens(), probe: probe, clock: clock
         ), config: config, preference: preference)
+        #if DEBUG
+        core.simulateWithoutSensor = true
+        #endif
         core.connectionDidOpen()
         sink.sent.removeAll()
     }
 
-    func deliver(_ json: String) {
-        core.receive(Data(json.utf8))
+    var latestID: String? {
+        sink.sent.reversed().compactMap { envelope -> String? in
+            if case .observation(let look) = envelope.message { return look.observationID }
+            return nil
+        }.first
+    }
+
+    func deliver(_ json: String, observationID: String? = nil) {
+        guard let observationID else { return core.receive(Data(json.utf8)) }
+        let tagged = json.replacingOccurrences(of: #""payload":{"#, with: #""payload":{"observation_id":"\#(observationID)","#)
+        core.receive(Data(tagged.utf8))
     }
 
     /// Waits until `condition` holds or `timeout` passes.

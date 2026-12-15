@@ -293,7 +293,25 @@ async def test_run_task_request_and_result(server, core):
     }
     assert data["status"] == "succeeded"
     assert data["steps_repaired"] == 1 and data["steps_replayed"] == 3
-    assert "repaired 1 step" in data["summary"]
+    assert "repaired 1 step" in data["summary"] and "patched the skill" in data["summary"]
+
+
+def test_an_unsaved_repair_is_not_called_a_patch():
+    """Gemini r27 nit 1: a repair the core did not save (telemetry.heals_saved 0) never reads as a
+    patched skill."""
+    result = copy.deepcopy(EXAMPLES["run_result"])
+    assert "patched the skill" in server_module.result_view(result)["summary"]
+    result["telemetry"]["heals_saved"] = 0
+    summary = server_module.result_view(result)["summary"]
+    assert "patched" not in summary and "kept as it was" in summary
+
+
+def test_effect_changed_run_is_failed_with_a_hint():
+    """Round 28 (D4): a drag that did something other than what was learned fails the run."""
+    view = server_module.result_view(EXAMPLES["effect_changed_result"])
+    assert view["status"] == "failed" and view["error"] == "EFFECT_CHANGED"
+    assert view["steps"][-1]["ok"] is False and view["steps_repaired"] == 0
+    assert "did not save the repair" in view["hint"] and "observe" in view["hint"]
 
 
 async def test_a_skill_id_alone_runs_under_the_skills_name(server, core):
@@ -798,3 +816,13 @@ async def test_release_hints_and_autopilot_description(server):
         tool = next(t for t in (await client.list_tools()).tools if t.name == "run_task")
     description = tool.input_schema["properties"]["autopilot"]["description"]
     assert "Mac" in description and "hold a plan for Space" in description
+
+
+def test_drop_refused_hint_does_not_rerun_the_task():
+    """Round 26 (Gemini's round-25 nit): an agent is told to look before retrying, not to re-run
+    the whole task (earlier steps already ran)."""
+    from handiwork_mcp.server import ERROR_HINTS
+
+    hint = ERROR_HINTS["DROP_REFUSED"]
+    assert hint.endswith("Call observe to check the app's state before retrying.")
+    assert "retry the task" not in hint

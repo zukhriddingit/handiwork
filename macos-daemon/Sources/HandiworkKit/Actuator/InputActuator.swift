@@ -1,5 +1,7 @@
 import CoreGraphics
+import ApplicationServices
 import Foundation
+import Synchronization
 
 /// A synthetic input event, described independently of CGEvent so the actuator's logic can be tested
 /// without posting anything.
@@ -7,6 +9,7 @@ public enum SyntheticEvent: Sendable, Equatable {
     public enum Button: Sendable, Equatable { case left, right }
 
     case mouseMove(CGPoint)
+    case leftDragged(CGPoint, flags: CGEventFlags)
     /// `flags` are the modifiers held for this click (a recorded Shift-click); empty for a plain one.
     case mouseDown(Button, CGPoint, clickState: Int, flags: CGEventFlags = [])
     case mouseUp(Button, CGPoint, clickState: Int, flags: CGEventFlags = [])
@@ -17,6 +20,7 @@ public enum SyntheticEvent: Sendable, Equatable {
 
     public static func == (a: SyntheticEvent, b: SyntheticEvent) -> Bool {
         switch (a, b) {
+        case (.leftDragged(let p, let f), .leftDragged(let q, let g)): return p == q && f == g
         case (.mouseMove(let p), .mouseMove(let q)): return p == q
         case (.mouseDown(let b1, let p, let c1, let f1), .mouseDown(let b2, let q, let c2, let f2)),
              (.mouseUp(let b1, let p, let c1, let f1), .mouseUp(let b2, let q, let c2, let f2)):
@@ -35,6 +39,10 @@ public protocol EventPosting: Sendable {
     func post(_ event: SyntheticEvent) -> Bool
 }
 
+public enum ReleaseCheck: Sendable {
+    case safe, refused(AbortReason), unknown
+}
+
 /// Reads the physical state the kill switch watches.
 public protocol PhysicalInputProbe: Sendable {
     var latch: TakeoverLatch { get }
@@ -42,6 +50,12 @@ public protocol PhysicalInputProbe: Sendable {
     /// The same, with the walk to what is at a point in a web page cut short at `limit` (a plan's
     /// preview judges every step's point; each is judged again in full before its press).
     func focus(at point: CGPoint?, within limit: Duration) -> InputFocus?
+    /// A foreign process at release must remain distinguishable from a stalled hit test.
+    func releaseCheck(at point: CGPoint, expected: InputFocus, approved: Bool) -> ReleaseCheck
+    /// For static text hit at a drop point, what the release fallback judges it by
+    /// (`Drag.inertText`), read before the press while AX still answers, within `limit`. Nil when
+    /// unread.
+    func dropText(_ drop: InputFocus, at point: CGPoint, within limit: Duration) -> DropText?
     /// The focus with what Return would press there filled in (the default button of its sheet or
     /// window), read only for Return decisions: the walk up the tree costs AX calls.
     func returnTarget(_ focus: InputFocus?) -> InputFocus?
@@ -56,9 +70,14 @@ public protocol PhysicalInputProbe: Sendable {
 
 extension PhysicalInputProbe {
     public func focus(at point: CGPoint?, within limit: Duration) -> InputFocus? { focus(at: point) }
+    public func releaseCheck(at point: CGPoint, expected: InputFocus, approved: Bool) -> ReleaseCheck {
+        guard let hit = focus(at: point, within: .milliseconds(Drag.probeMs)) else { return .unknown }
+        return Drag.dropRefusal(hit, expected: expected, approved: approved).map(ReleaseCheck.refused) ?? .safe
+    }
 }
 
 extension PhysicalInputProbe {
+    public func dropText(_ drop: InputFocus, at point: CGPoint, within limit: Duration) -> DropText? { nil }
     public func pressMenuItem(at point: CGPoint, label: String) -> Bool { false }
     public func returnTarget(_ focus: InputFocus?) -> InputFocus? { focus }
 }
@@ -87,6 +106,11 @@ public enum AbortReason: Sendable, Equatable {
     /// What came under a click's point needs Space and the plan has none (`PressJudgement`): reported
     /// as the dispatch check reports it, DESTRUCTIVE_NOT_CONFIRMED, not as the user's abort.
     case consequential
+    /// The drag's release could not be proven safe, with nothing changed at the drop and no hand on
+    /// the mouse (the WindowServer fallback could not verify the element or window there). The drag
+    /// was cancelled. Reported as DROP_REFUSED, a refusal of this step, never as the user's abort
+    /// (hw-weekly-26).
+    case dropRefused
 }
 
 /// What was judged under a click's point before the glide (`DaemonCore`), judged again just before
@@ -95,6 +119,10 @@ public enum AbortReason: Sendable, Equatable {
 public struct PressJudgement: Sendable {
     /// The element under the point then; nil when it could not be read.
     public var judged: InputFocus?
+    var timing: StepTiming?
+    var fastGlide = false
+    var drop: InputFocus?
+    var actBy: TimeInterval?
     /// The person pressed Space for this plan: a consequential element may be pressed.
     public var approved: Bool
     /// The app the click was grounded in; nil when the click named none.
@@ -172,11 +200,124 @@ public enum GlidePath {
     }
 }
 
+enum Hover {
+    static let durationMs = 300
+    static func valid(_ duration: Int?) -> Bool { (100...2000).contains(duration ?? durationMs) }
+}
+
+enum Drag {
+    static let durationMs = 450
+    static let holdMs = 80
+    static let preRollPoints: CGFloat = 12
+    static let preRollMs = 50
+
+    static let settleMs = 60
+    static let probeMs = 150
+    static let windowListMs = 96
+    /// The inert-text proof's own budget (`DropTextProof`), read before the press. Shotcut's AX
+    /// reads took 85 to 318 ms per look around the pulsing ring (hw-weekly-26), so the 40 ms walk
+    /// limit was too tight for a proof that must finish; it is still capped by the drag budget.
+    static let textProofMs = 250
+    /// Below this much spare time the proof is not started (its facts stay unread: refused).
+    static let textProofFloorMs = 20
+    /// Kept back from the spare time for the drop frame and window list read after the proof, so a
+    /// proof that uses all it is given still ends in a release verdict, not a timeout (Gemini r26).
+    static let textProofMarginMs = 25
+
+    /// What a drag needs between the press and the step's deadline (`hasDragBudget`).
+    static func requiredMs(hold: Int, duration: Int) -> Int {
+        hold + duration + settleMs + probeMs + windowListMs + 30
+    }
+
+    /// Whether the inert-text proof can change the release verdict: not when Space already approved
+    /// the drop, nor when the text is editable, in a web page, in a control or judged as something
+    /// else, all of which the rule refuses anyway.
+    static func textMayMatter(_ drop: InputFocus, approved: Bool) -> Bool {
+        drop.role == "AXStaticText" && !approved && !drop.editable && !drop.inWebArea && drop.controlRole == nil
+            && drop.control.isEmpty && (drop.judgedRole == nil || drop.judgedRole == "AXStaticText")
+    }
+
+    static func maxTravel(hold: Int) -> Int { hold > 200 ? 2200 : 3000 }
+
+    static func valid(duration: Int?, hold: Int?) -> Bool {
+        let dwell = hold ?? holdMs
+        return (100...maxTravel(hold: dwell)).contains(duration ?? durationMs) && (0...1000).contains(dwell)
+    }
+
+    // Hover and drag-over can rebuild a web drop zone, including its role and name.
+    // Bind the point to its process and window, and judge its current consequences.
+    static func dropRefusal(_ now: InputFocus, expected: InputFocus?, approved: Bool) -> AbortReason? {
+        if let expected, now.pid != expected.pid ||
+            !CFEqual(now.ownWindow ?? now.window, expected.ownWindow ?? expected.window) {
+            return .focusChanged
+        }
+        if !approved, DestructiveGate.destructiveDrop(now.said) || DestructiveGate.replacesSomething(now) {
+            return .consequential
+        }
+        return nil
+    }
+
+    /// Roles the WindowServer fallback accepts at a drop: nothing a release there can act on.
+    static let passiveRoles: Set<String> = ["AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXSplitter", "AXUnknown"]
+
+    /// Static text a release cannot act on (hw-weekly-26: Qt's clip tooltip, its frame left behind
+    /// by a window move, over the timeline). All of: plain static text, not in a web page, not
+    /// editable or focused, no link, no action but AXRaise, judged as itself in no control or text
+    /// editor, every ancestor up to its window passive, and nothing but passive containers under it
+    /// at the point anywhere in its window, all read before the press. Its frame must hold the point
+    /// and lie inside the drop window: a hit test that disagrees with the node's own frame is not
+    /// trusted. Under it at the point is then only what the passive roles already accept.
+    static func inertText(_ drop: InputFocus, at point: CGPoint, window: CGRect) -> Bool {
+        guard drop.role == "AXStaticText", let text = drop.text, !drop.inWebArea, !drop.editable,
+              drop.judgedRole == nil || drop.judgedRole == "AXStaticText", drop.controlRole == nil,
+              drop.control.isEmpty, text.gap == nil, text.settable == false,
+              (text.subrole ?? "").isEmpty, !text.linked, text.focused == false,
+              let actions = text.actions, Set(actions).isSubset(of: ["AXRaise"]),
+              let ancestors = text.ancestors, ancestors.last == "AXWindow", ancestors.allSatisfy(passiveRoles.contains),
+              let beneath = text.beneath, beneath.allSatisfy(passiveRoles.contains),
+              let frame = text.frame, frame.contains(point), window.insetBy(dx: -1, dy: -1).contains(frame)
+        else { return false }
+        return true
+    }
+
+    /// Some controls measure from the first event past their drag threshold. Give them
+    /// a fixed first event and time to process it before the eased motion starts.
+    static func travel(from start: CGPoint, to end: CGPoint, durationMs: Int) -> [(point: CGPoint, offset: Duration)] {
+        let distance = KillSwitch.distance(start, end)
+        guard distance > preRollPoints else { return [(end, .zero)] }
+        let fraction = preRollPoints / distance
+        let first = CGPoint(x: start.x + (end.x - start.x) * fraction,
+                            y: start.y + (end.y - start.y) * fraction)
+        let remaining = durationMs - preRollMs
+        let path = GlidePath.samples(from: first, to: end, duration: Double(remaining) / 1000)
+        return [(first, .zero)] + path.enumerated().map { i, point in
+            let elapsed = remaining * 1000 * (i + 1) / path.count
+            return (point, .milliseconds(preRollMs) + .microseconds(elapsed))
+        }
+    }
+
+    /// Called only after a successful press. Cancel the native session before falling back to
+    /// a drop at the original point. Cleanup events must not be interrupted by the kill switch.
+    static func release(start: CGPoint, end: CGPoint, flags: CGEventFlags, cancelled: Bool) -> [SyntheticEvent] {
+        if !cancelled { return [.mouseUp(.left, end, clickState: 1, flags: flags)] }
+        return [.key(code: KeyCodes.escape, down: true, flags: [], unicode: nil),
+                .key(code: KeyCodes.escape, down: false, flags: [], unicode: nil),
+                .mouseUp(.left, start, clickState: 1)]
+    }
+}
+
 /// Executes `execute_step` actions with the kill switch checked before and during every tick.
 ///
 /// Runs on its own serial queue so a busy main thread can never delay the abort decision.
 public actor InputActuator {
     public struct Config: Sendable {
+        var windowList: @Sendable (CGPoint, pid_t) -> [DragWindow] = DragWindow.snapshot
+        var frontPID: @Sendable () -> pid_t? = { SystemInputProbe.fallbackPID }
+        var dropFrame: @Sendable (InputFocus) -> CGRect? = { drop in
+            let window = drop.ownWindow ?? drop.window
+            guard CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+            return SystemInputProbe.frame(of: window as! AXUIElement)
+        }
         public var glideDuration: TimeInterval = GlidePath.duration
         public var tick: TimeInterval = GlidePath.tick
         public var threshold: CGFloat = KillSwitch.thresholdPoints
@@ -231,7 +372,8 @@ public actor InputActuator {
     public func perform(_ step: ExecuteStepPayload, focus: InputFocus? = nil, press: PressJudgement? = nil) async -> ActuationOutcome {
         let start = probe.cursorLocation()
         switch step.action {
-        case .click, .doubleClick, .rightClick, .scroll:
+        case .click, .doubleClick, .rightClick, .drag, .hover, .scroll:
+            if step.action == .hover, let problem = StepValidator.problem(with: step) { return .failed(problem) }
             guard let target = step.point?.cgPoint else { return .failed("missing x/y") }
             var legs = [target]
             if let corner = Self.menuExit(from: start, to: target, barBottom: config.menuBarBottom?(start)) {
@@ -239,7 +381,7 @@ public actor InputActuator {
             }
             var from = start
             for leg in legs {
-                switch await glide(from: from, to: leg) {
+                switch await glide(from: from, to: leg, press: press) {
                 case .aborted(let reason): return .aborted(reason)
                 case .failed(let why): return .failed(why)
                 case .completed: break
@@ -249,7 +391,18 @@ public actor InputActuator {
             if let reason = check(expected: target) { return .aborted(reason) }
             let ok: Bool
             switch step.action {
-            case .click, .doubleClick, .rightClick:
+            case .hover:
+                // A stationary pointer may need a move event to reveal a newly drawn control.
+                if KillSwitch.distance(start, target) < 1, !poster.post(.mouseMove(target)) {
+                    return .failed("could not post mouse move")
+                }
+                let until = ContinuousClock.now + .milliseconds(step.durationMs ?? Hover.durationMs)
+                repeat {
+                    await sleepTick()
+                    if let reason = check(expected: target) { return .aborted(reason) }
+                } while ContinuousClock.now < until
+                return .completed(cursor: target)
+            case .click, .doubleClick, .rightClick, .drag:
                 let button: SyntheticEvent.Button = step.action == .rightClick ? .right : .left
                 let count = step.action == .doubleClick ? 2 : 1
                 // A recorded Shift- or Cmd-click extends a selection: hold its modifier keys around
@@ -270,6 +423,32 @@ public actor InputActuator {
                     HandiworkLog.info("click refused at the press: \(refused)")
                     return .aborted(refused.hasPrefix(PressJudgement.consequentialRefusal) ? .consequential : .focusChanged)
                 }
+                var judgedDrop: (InputFocus, DragBaseline)?
+                if step.action == .drag {
+                    guard StepValidator.problem(with: step) == nil, let x = step.toX, let y = step.toY else {
+                        return .failed("invalid drag")
+                    }
+                    // Re-read the drop after the glide, before any key or button is held.
+                    let end = CGPoint(x: x, y: y)
+                    guard var drop = probe.focus(at: end) else { return .aborted(.focusChanged) }
+                    if let pid = press?.pid, drop.pid != pid { return .aborted(.focusChanged) }
+                    if let reason = Drag.dropRefusal(drop, expected: press?.drop, approved: press?.approved == true) {
+                        return .aborted(reason)
+                    }
+                    if drop.text == nil, Drag.textMayMatter(drop, approved: press?.approved == true),
+                       let limit = textProofBudget(press, duration: step.durationMs ?? Drag.durationMs,
+                                                   hold: step.holdMs ?? Drag.holdMs) {
+                        drop.text = probe.dropText(drop, at: end, within: limit)
+                        // A takeover or cancel during the proof stops here, before more IPC (Gemini r26).
+                        if let reason = check(expected: target) { return .aborted(reason) }
+                    }
+                    let frame = config.dropFrame(drop)
+                    let baseline = DragBaseline(drop: drop, point: end, frame: frame,
+                                                windows: config.windowList(end, drop.pid))
+                    guard hasDragBudget(press, duration: step.durationMs ?? Drag.durationMs,
+                                        hold: step.holdMs ?? Drag.holdMs) else { return .aborted(.cancelled) }
+                    judgedDrop = (drop, baseline)
+                }
                 // A hand on the mouse while the press was judged stops it before any key goes down
                 // (fifth Gemini review).
                 if let reason = check(expected: target) { return .aborted(reason) }
@@ -280,6 +459,14 @@ public actor InputActuator {
                         return .failed("modifier down")
                     }
                 }
+                if step.action == .drag, let x = step.toX, let y = step.toY, let (drop, baseline) = judgedDrop {
+                    let result = await drag(from: target, to: CGPoint(x: x, y: y), flags: flags,
+                                            duration: step.durationMs ?? Drag.durationMs, hold: step.holdMs ?? Drag.holdMs,
+                                            drop: drop, baseline: baseline, press: press)
+                    let released = releaseModifiers()
+                    if !released, case .completed = result { return .failed("modifier up") }
+                    return result
+                }
                 for index in 1...count {
                     if let reason = check(expected: target) {
                         _ = releaseModifiers()
@@ -289,6 +476,7 @@ public actor InputActuator {
                         _ = releaseModifiers()
                         return .failed("mouse down")
                     }
+                    if index == 1 { press?.timing?.mark(.pressed) }
                     // Always release a down already posted, including after a takeover.
                     let reason = check(expected: target)
                     guard poster.post(.mouseUp(button, target, clickState: index, flags: flags)) else {
@@ -378,6 +566,125 @@ public actor InputActuator {
         }
     }
 
+    private func hasDragBudget(_ press: PressJudgement?, duration: Int, hold: Int) -> Bool {
+        guard let deadline = press?.actBy, let timing = press?.timing else { return true }
+        // actBy already excludes the daemon's post-action settle and reply margin.
+        return deadline - timing.clock.now() >= Double(Drag.requiredMs(hold: hold, duration: duration)) / 1000
+    }
+
+    /// The inert-text proof's budget: `Drag.textProofMs`, or what the drag can spare before its
+    /// deadline if less; nil when that is under `Drag.textProofFloorMs` (the proof is skipped).
+    func textProofBudget(_ press: PressJudgement?, duration: Int, hold: Int) -> Duration? {
+        guard let deadline = press?.actBy, let timing = press?.timing else { return .milliseconds(Drag.textProofMs) }
+        let spare = (deadline - timing.clock.now()) * 1000 - Double(Drag.requiredMs(hold: hold, duration: duration))
+            - Double(Drag.textProofMarginMs)
+        guard spare >= Double(Drag.textProofFloorMs) else { return nil }
+        return .milliseconds(min(Drag.textProofMs, Int(spare)))
+    }
+
+    private func drag(from start: CGPoint, to end: CGPoint, flags: CGEventFlags, duration: Int, hold: Int,
+                      drop: InputFocus, baseline: DragBaseline, press: PressJudgement?) async -> ActuationOutcome {
+        let timing = press?.timing
+        guard hasDragBudget(press, duration: duration, hold: hold) else { return .aborted(.cancelled) }
+        if let reason = check(expected: start) { return .aborted(reason) }
+        guard poster.post(.mouseDown(.left, start, clickState: 1, flags: flags)) else { return .failed("mouse down") }
+        timing?.mark(.pressed)
+        var released = false
+        var judged = false
+        defer {
+            if !released {
+                for event in Drag.release(start: start, end: end, flags: flags, cancelled: true) {
+                    if !poster.post(event) { _ = poster.post(event) }
+                }
+                ownEscapeUntil = ContinuousClock.now + .milliseconds(500)
+                if !judged { HandiworkLog.info("drag release verdict=cancelled_before_verdict \(drop.dragRoles)") }
+            }
+        }
+
+        // Absolute deadlines keep scheduling jitter from accumulating across up to 375 ticks.
+        let clock = ContinuousClock()
+        func wait(until deadline: ContinuousClock.Instant, through lastPosted: CGPoint) async -> AbortReason? {
+            while true {
+                if Task.isCancelled { return .cancelled }
+                if let reason = probe.latch.abort { return reason }
+                let now = clock.now
+                if now < deadline {
+                    try? await clock.sleep(until: min(deadline, now + .milliseconds(8)), tolerance: .milliseconds(1))
+                }
+                // WindowServer may trail several drag events, even during the final settle.
+                // Only the posted segment is valid. During the hold it is just the grip.
+                if let reason = check(segmentFrom: start, to: lastPosted) { return reason }
+                if clock.now >= deadline { return nil }
+            }
+        }
+        let held = clock.now + .milliseconds(hold)
+        let path = Drag.travel(from: start, to: end, durationMs: duration)
+        if let reason = await wait(until: held, through: start) { return .aborted(reason) }
+        // Anchor the dwell to the first post even if the grip hold woke up late.
+        var last = path[0].point
+        guard poster.post(.leftDragged(last, flags: flags)) else { return .failed("mouse drag") }
+        let begin = clock.now
+        for (point, offset) in path.dropFirst() {
+            if let reason = await wait(until: begin + offset, through: last) { return .aborted(reason) }
+            guard poster.post(.leftDragged(point, flags: flags)) else { return .failed("mouse drag") }
+            last = point
+        }
+        // Short drags reach the drop on the first event. Keep holding without reposting it.
+        if path.count == 1, let reason = await wait(until: begin + .milliseconds(duration), through: end) {
+            return .aborted(reason)
+        }
+        if let reason = await wait(until: clock.now + .milliseconds(Drag.settleMs), through: end) { return .aborted(reason) }
+
+        // An AX server can stall while tracking a drag. Never join it on the takeover path.
+        let limit = clock.now + .milliseconds(Drag.probeMs)
+        let result = Mutex<ReleaseCheck?>(nil)
+        DispatchQueue.global(qos: .userInitiated).async { [probe] in
+            let verdict = probe.releaseCheck(at: end, expected: drop, approved: press?.approved == true)
+            result.withLock { $0 = clock.now < limit ? verdict : .unknown }
+        }
+        while result.withLock({ $0 == nil }), clock.now < limit {
+            if let reason = await wait(until: min(limit, clock.now + .milliseconds(8)), through: end) {
+                return .aborted(reason)
+            }
+        }
+        switch result.withLock({ $0 ?? .unknown }) {
+        case .refused(let reason):
+            judged = true
+            HandiworkLog.info("drag release verdict=ax_refused(\(reason)) \(drop.dragRoles)")
+            return .aborted(reason)
+        case .unknown:
+            // WindowServer is another process too. Stay on the 8 ms takeover
+            // cadence even if listing its windows stalls. Use the reserved margin.
+            let deadline = clock.now + .milliseconds(Drag.windowListMs)
+            let windows = Mutex<[DragWindow]?>(nil)
+            DispatchQueue.global(qos: .userInitiated).async { [config] in
+                let list = config.windowList(end, drop.pid)
+                windows.withLock { $0 = clock.now <= deadline ? list : [] }
+            }
+            while windows.withLock({ $0 == nil }), clock.now < deadline {
+                if let reason = await wait(until: min(deadline, clock.now + .milliseconds(8)), through: end) {
+                    return .aborted(reason)
+                }
+            }
+            judged = true
+            if let refused = baseline.refusal(windows.withLock({ $0 ?? [] }), at: end, drop: drop,
+                                              approved: press?.approved == true, front: config.frontPID()) {
+                // A hand on the mouse or Esc meanwhile is the user's, whatever the verdict.
+                if let reason = check(segmentFrom: start, to: end) { return .aborted(reason) }
+                return .aborted(refused)
+            }
+        case .safe:
+            judged = true
+            HandiworkLog.info("drag release verdict=ax_safe \(drop.dragRoles)")
+        }
+        if let reason = check(segmentFrom: start, to: end) { return .aborted(reason) }
+        for event in Drag.release(start: start, end: end, flags: flags, cancelled: false) {
+            guard poster.post(event) else { return .failed("mouse up") }
+        }
+        released = true
+        return .completed(cursor: end)
+    }
+
     /// The element under the target judged again just before the press (`PressJudgement`). An
     /// unreadable hit test is read again for a moment, as before the glide.
     private func pressRefusal(_ press: PressJudgement, at target: CGPoint) async -> String? {
@@ -450,7 +757,7 @@ public actor InputActuator {
     }
 
     /// Glides the cursor, checking the kill switch before every tick and once after the last one.
-    private func glide(from start: CGPoint, to target: CGPoint) async -> ActuationOutcome {
+    private func glide(from start: CGPoint, to target: CGPoint, press: PressJudgement?) async -> ActuationOutcome {
         if KillSwitch.distance(start, target) < 1 {
             if let reason = check(expected: start) { return .aborted(reason) }
             return .completed(cursor: start)
@@ -459,14 +766,23 @@ public actor InputActuator {
         // and the newest posted point: the window server can apply posted moves several ticks late
         // (in a VM the reading once stayed at the start while the posts were 40 pt ahead). A hand on
         // the mouse lands off that line, and moves the takeover latch at once (hardware events).
+        let duration = press?.fastGlide == true ? min(0.048, config.glideDuration) : config.glideDuration
+        let path = GlidePath.samples(from: start, to: target, duration: duration, tick: config.tick)
+        let clock = ContinuousClock()
+        let began = clock.now
         var last = start
-        for p in GlidePath.samples(from: start, to: target, duration: config.glideDuration, tick: config.tick) {
+        for (i, p) in path.enumerated() {
             if let r = check(segmentFrom: start, to: last) { return .aborted(r) }
             guard poster.post(.mouseMove(p)) else { return .failed("could not post mouse move") }
             last = p
-            await sleepTick()
+            // Schedule against one origin. A slow cursor read, post or timer wake
+            // consumes this tick's budget instead of extending every later tick.
+            let due = began + .seconds(duration * Double(i + 1) / Double(path.count))
+            if clock.now < due {
+                try? await clock.sleep(until: due, tolerance: .milliseconds(1))
+            }
         }
-        let clock = ContinuousClock()
+        press?.timing?.mark(.movesPosted)
         let deadline = clock.now + .milliseconds(Int(config.arrivalWait * 1000))
         while true {
             if let r = check(segmentFrom: start, to: target) { return .aborted(r) }
@@ -476,6 +792,7 @@ public actor InputActuator {
             if clock.now >= deadline { return .failed("the cursor did not reach the target") }
             await sleepTick()
         }
+        press?.timing?.mark(.arrived)
         return .completed(cursor: target)
     }
 
@@ -487,23 +804,44 @@ public actor InputActuator {
                           field: FieldIdentity? = nil) async -> ActuationOutcome {
         let units = Array(text.utf16)
         if units.contains(where: KeyCodes.isUntypable) { return .failed("control character in typed text") }
+        let layout = await (poster as? any TypingLayoutProviding)?.typingLayout() ?? TypingLayout()
+        // Keep a composed character together at a chunk boundary whenever it fits.
+        let utf16 = text.utf16
+        var startIndex = utf16.startIndex
         var i = 0
-        var afterReturn = false
+        var afterNavigation = false
+        func navigation(_ unit: UInt16) -> Bool { unit == 0x09 || KeyCodes.isLineBreak(unit) }
         while i < units.count {
             if let r = check(expected: rest) { return .aborted(r) }
             // A line break is typed as the Return key, not as a character: Qt ignores a "\n"
             // character (shotcut-trim-sonnet-6: a typed position never moved the playhead), and the
             // Return it stands for was judged before dispatch like any other (DestructiveGate).
             let lineBreak = KeyCodes.isLineBreak(units[i])
-            var end = min(units.count, i + config.typeChunk)
-            if lineBreak {
+            var end = min(units.count, i + max(1, config.typeChunk))
+            // Tab can be literal text or move the caret. Preserve Unicode delivery,
+            // but never send another stroke in the same checked chunk.
+            if navigation(units[i]) {
                 end = i + 1
                 if units[i] == 0x0D, end < units.count, units[end] == 0x0A { end += 1 }  // "\r\n" is one Return
-            } else if let next = units[i..<end].firstIndex(where: KeyCodes.isLineBreak) {
+            } else if let next = units[i..<end].firstIndex(where: navigation) {
                 end = next
             }
             // Never split a surrogate pair.
-            if !lineBreak, end < units.count, UTF16.isLeadSurrogate(units[end - 1]) { end -= 1 }
+            if !lineBreak, end < units.count, UTF16.isLeadSurrogate(units[end - 1]) {
+                end += end == i + 1 ? 1 : -1
+            }
+            var nextIndex = utf16.index(startIndex, offsetBy: end - i)
+            if !lineBreak, end < units.count, nextIndex.samePosition(in: text) == nil {
+                // A single oversized grapheme still uses the surrogate-safe Unicode chunks.
+                var boundary = nextIndex
+                while boundary > startIndex, boundary.samePosition(in: text) == nil {
+                    utf16.formIndex(before: &boundary)
+                }
+                if boundary > startIndex {
+                    end -= utf16.distance(from: boundary, to: nextIndex)
+                    nextIndex = boundary
+                }
+            }
             let chunk = String(decoding: units[i..<end], as: UTF16.self)
             // One live reading of the focus for this chunk: its identity, its field and, before a
             // Return, its risk all come from it (Codex: two reads let a replacement pass between them).
@@ -515,19 +853,18 @@ public actor InputActuator {
                 HandiworkLog.info("typing stopped: focus moved from [\(focus?.summary ?? "none")] to [\(now?.summary ?? "none")]")
                 return .aborted(.focusChanged)
             }
-            if afterReturn, focus.caret != nil || now != focus {
-                // A Return may have closed the field or opened another one in its place (Codex: a
+            if afterNavigation, focus.caret != nil || now != focus {
+                // Tab or Return may have left the field or opened another one in its place (Codex: a
                 // same-sized "Message" field after "first\n"). What follows goes only into the very
                 // element that was judged before dispatch; a stand-in (the same kind of field at the
                 // same place, or a clicked field the app never reports as focused) is not evidence.
-                HandiworkLog.info("typing stopped after a Return: focus [\(now.summary)] is not the field that was judged")
+                HandiworkLog.info("typing stopped after Tab or Return: focus [\(now.summary)] is not the field that was judged")
                 return .aborted(.focusChanged)
             }
             // The app never reports this field's focus: check that the field is still there, and
             // judge a Return against the field as it is now (Codex: renamed in place after preview).
             let caretHit = focus.caret.map { probe.focus(at: $0.point) } ?? nil
-            if let caret = focus.caret, probe.latch.inputs != caret.inputs || !caret.holds(caretHit)
-                || field.map({ !$0.reaches(caretHit) }) == true {
+            if let caret = focus.caret, probe.latch.inputs != caret.inputs || !caret.holds(caretHit, verified: field) {
                 HandiworkLog.info("typing stopped: the clicked field [\(caret.field.summary)] is no longer under its point")
                 return .aborted(.focusChanged)
             }
@@ -538,26 +875,71 @@ public actor InputActuator {
                 HandiworkLog.info("typing stopped before a Return that needs Space: focus [\(now.summary)]")
                 return .aborted(.focusChanged)
             }
-            // The kill switch last, right before the key goes down (Codex: a takeover during the
-            // focus reads above was followed by Return), and no physical input since the clicked
-            // field was checked (a Tab during those reads may have moved the caret; Codex).
-            if let reason = check(expected: rest) { return .aborted(reason) }
-            if let caret = focus.caret, probe.latch.inputs != caret.inputs { return .aborted(.focusChanged) }
-            if lineBreak, probe.latch.inputs != inputsBeforeReads { return .aborted(.focusChanged) }
-            let code: CGKeyCode = lineBreak ? KeyCodes.returnKey : 0
-            guard poster.post(.key(code: code, down: true, flags: [], unicode: lineBreak ? nil : chunk)) else {
-                return .failed("key down")
+            let strokes = lineBreak
+                ? [TypingLayout.Stroke(code: KeyCodes.returnKey, modifiers: [], text: nil)]
+                : layout.strokes(in: chunk)
+            for stroke in strokes {
+                if let stop = typeStroke(stroke, rest: rest, inputs: focus.caret?.inputs ?? inputsBeforeReads) {
+                    return stop
+                }
             }
-            let reason = check(expected: rest)
-            guard poster.post(.key(code: code, down: false, flags: [], unicode: nil)) else {
-                return .failed("could not post key event")
+            // AX focus can trail Tab/Return by several event loops. Keep polling
+            // takeover during the settle, within the existing actuation deadline.
+            if navigation(units[i]) {
+                afterNavigation = true
+                if end < units.count {
+                    let until = ContinuousClock.now + .milliseconds(72)
+                    while ContinuousClock.now < until {
+                        if let reason = check(expected: rest) { return .aborted(reason) }
+                        await sleepTick()
+                    }
+                }
             }
-            if let reason { return .aborted(reason) }
-            if lineBreak { afterReturn = true }
+            startIndex = nextIndex
             i = end
             await sleepTick()
         }
         return .completed(cursor: rest)
+    }
+
+    /// As with hotkeys, flags alone can leave the session thinking Shift or Option is held.
+    /// No suspension or AX calls between modifier down and cleanup.
+    private func typeStroke(_ stroke: TypingLayout.Stroke, rest: CGPoint, inputs: Int) -> ActuationOutcome? {
+        var held: [Modifier] = []
+        func release() -> Bool {
+            var ok = true
+            while let m = held.popLast() {
+                ok = poster.post(.key(code: KeyCodes.modifierKey(m), down: false,
+                                      flags: KeyCodes.flags(for: held), unicode: nil)) && ok
+            }
+            return ok
+        }
+        func interrupted() -> ActuationOutcome? {
+            if let reason = check(expected: rest) { return .aborted(reason) }
+            if probe.latch.inputs != inputs { return .aborted(.focusChanged) }
+            return nil
+        }
+        for m in stroke.modifiers {
+            if let stop = interrupted() { _ = release(); return stop }
+            held.append(m)
+            guard poster.post(.key(code: KeyCodes.modifierKey(m), down: true,
+                                   flags: KeyCodes.flags(for: held), unicode: nil)) else {
+                _ = release()
+                return .failed("modifier down")
+            }
+        }
+        // Includes takeover during the focus/Return judgement or a modifier press.
+        if let stop = interrupted() { _ = release(); return stop }
+        let flags = KeyCodes.flags(for: held)
+        guard poster.post(.key(code: stroke.code, down: true, flags: flags, unicode: stroke.text)) else {
+            _ = release()
+            return .failed("key down")
+        }
+        let stop = interrupted()
+        let up = poster.post(.key(code: stroke.code, down: false, flags: flags, unicode: nil))
+        let released = release()
+        if let stop { return stop }
+        return up && released ? nil : .failed("could not post key event")
     }
 
     private func scroll(dx: Double, dy: Double, at p: CGPoint) async -> ActuationOutcome? {
@@ -585,9 +967,17 @@ public struct CGEventPoster: EventPosting {
     public init() {}
 
     public func post(_ event: SyntheticEvent) -> Bool {
+        guard let ev = Self.makeEvent(event) else { return false }
+        ev.post(tap: .cghidEventTap)
+        return true
+    }
+
+    static func makeEvent(_ event: SyntheticEvent) -> CGEvent? {
         let source = CGEventSource(stateID: .combinedSessionState)
         let ev: CGEvent?
         switch event {
+        case .leftDragged(let p, _):
+            ev = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: p, mouseButton: .left)
         case .mouseMove(let p):
             ev = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)
         case .mouseDown(let b, let p, let clicks, _):
@@ -610,11 +1000,11 @@ public struct CGEventPoster: EventPosting {
             ev = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: -dy, wheel2: -dx, wheel3: 0)
             ev?.location = p
         }
-        guard let ev else { return false }
+        guard let ev else { return nil }
         switch event {
         case .key:
             break
-        case .mouseDown(_, _, _, let flags), .mouseUp(_, _, _, let flags):
+        case .leftDragged(_, let flags), .mouseDown(_, _, _, let flags), .mouseUp(_, _, _, let flags):
             // A pointer event takes the session's modifier state unless told otherwise; a click
             // carries exactly the modifiers its step asked for (none for a plain click).
             ev.flags = flags
@@ -623,8 +1013,7 @@ public struct CGEventPoster: EventPosting {
             ev.flags = []
         }
         ev.setIntegerValueField(.eventSourceUserData, value: handiworkSyntheticEventMarker)
-        ev.post(tap: .cghidEventTap)
-        return true
+        return ev
     }
 }
 

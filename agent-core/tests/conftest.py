@@ -72,7 +72,10 @@ def local_client():
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    # Scripted daemons advance by capture count. Tests modelling delayed frames
+    # explicitly enable the visual polling clock.
+    monkeypatch.setattr("handiwork_core.runner.VISUAL_SETTLE_S", 0)
     with local_client() as client:
         yield client
 

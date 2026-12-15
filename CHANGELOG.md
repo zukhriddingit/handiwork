@@ -9,7 +9,10 @@ The first public release, after PHANTOM, the course project it began as.
 The repository first went public on 2026-12-11 as "Deftly" and was renamed to Handiwork the same day, before any release; GitHub redirects the old URLs. If you installed it under the old name, run `deftly uninstall --purge` and `uv tool uninstall deftly-core` first, then install Handiwork and replace the `deftly@deftly` plugin with `handiwork@handiwork`.
 
 ### Added
-- **Learn, compile, replay, repair.** A successful run is learned as a skill: a model's run, or your demonstration recorded from the menu bar or with `handiwork record`. The skill replays with no model call, and a broken step is repaired with one call.
+- **Drag support.** Plan, preview, record and replay a drag with modifiers. Repair either endpoint when the interface changes. The benchmark adds a local review board and a VM-only Shotcut timeline fade.
+- **Fast Replay.** An optional menu setting shortens automatic follow-up previews for saved skills. Required Space approvals still apply.
+- **Weekly Shotcut benchmark.** The VM runs an edit on three included clips and checks the exported videos. Replay checks trim and fade results before proceeding.
+- **Learn, compile, replay, repair.** Handiwork learns a skill from a model run or a demonstration recorded from the menu bar or with `handiwork record`. A saved skill can replay locally. Model-assisted repair is available when a step fails.
 - **Plugin for coding agents** (`plugins/handiwork`): an MCP server and a skill for Claude Code, Codex and any MCP client.
 - **One-command install** from source (`./install.sh`), and the `handiwork` command: `setup`, `status`, `doctor`, `run`, `record`, `start`, `stop`, `restart`, `autopilot`, `sensitive`, `model`, `skills`, `memory`, `connect`, `logs`, `dashboard`, `uninstall`.
 - **Works with no model.** Tasks you teach by showing replay with no model and no API key; Claude Haiku 5.5 is the default when you add one.
@@ -24,3 +27,6 @@ The repository first went public on 2026-12-11 as "Deftly" and was renamed to Ha
   - an agent must get your OK on the Mac before it can record you.
 - **A locked-down local API:** a mandatory token in a private file, sent in a header only; loopback `Host` names only; browser origins refused.
 - **Benchmark** (`eval-bench/`): 31 tasks in 12 apps and five drift types, three arms.
+
+### Fixed
+- Accessibility walks skip off-screen panels before reading their children to avoid a Shotcut crash. The VM benchmark also sets aside Shotcut’s crash history during a run and restores it on undo.

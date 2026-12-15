@@ -3,6 +3,7 @@
 import asyncio
 import os
 import time
+from collections import deque
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -28,7 +29,7 @@ class TreeLimits:
             except ValueError:
                 raise ValueError(f"{name} must be a positive integer") from None
 
-        return cls(positive("HANDIWORK_AX_MAX_DEPTH", 40), positive("HANDIWORK_AX_MAX_NODES", 600))
+        return cls(positive("HANDIWORK_AX_MAX_DEPTH", 40), positive("HANDIWORK_AX_MAX_NODES", 1200))
 
 
 @dataclass
@@ -46,6 +47,7 @@ class Session:
         self.timeouts = timeouts or Timeouts.from_env()
         self.socket = socket
         self.pending = {}
+        self.discarded = deque(maxlen=32)
         self.lost = asyncio.Event()
         self.send_lock = asyncio.Lock()
         self.guide_step_id = None
@@ -82,21 +84,35 @@ class Session:
     async def send(self, kind, payload, reply_to=None, message_id=None):
         if self.lost.is_set():
             raise CoreError("DAEMON_DISCONNECTED")
-        envelope = Envelope.model_validate(
-            dict(
-                id=message_id or str(uuid4()),
-                ts=int(time.time() * 1000),
-                type=kind,
-                reply_to=reply_to,
-                payload=payload,
-            )
-        ).root
+        if (
+            kind in {"flight_path_preview", "execute_step"}
+            and self.hello.get("requires_observation_id")
+            and not payload.get("observation_id")
+        ):
+            raise CoreError("MISSING_OBSERVATION_ID")
         try:
-            async with asyncio.timeout(self.timeouts.step_ack), self.send_lock:
+            limit = self.timeouts.observation if kind == "observe_request" else self.timeouts.step_ack
+            async with asyncio.timeout(limit), self.send_lock:
                 if self.lost.is_set():
                     raise CoreError("DAEMON_DISCONNECTED")
                 if kind == "execute_step" and payload["plan_id"] in self.aborted:
                     raise self.abort_error(payload["plan_id"])
+                # Snapshot under the lock. Detach the batch before yielding so a
+                # verification completing during the write goes on the next preview.
+                batch = kind == "flight_path_preview" and bool(self.discarded)
+                if batch:
+                    payload = payload | {"discarded_request_ids": list(dict.fromkeys(self.discarded))}
+                envelope = Envelope.model_validate(
+                    dict(
+                        id=message_id or str(uuid4()),
+                        ts=int(time.time() * 1000),
+                        type=kind,
+                        reply_to=reply_to,
+                        payload=payload,
+                    )
+                ).root
+                if batch:
+                    self.discarded.clear()
                 await self.socket.send_json(envelope)
         except (WebSocketDisconnect, OSError, RuntimeError, TimeoutError):
             self.disconnect()
@@ -107,9 +123,20 @@ class Session:
         future = asyncio.get_running_loop().create_future()
         self.pending[key] = Pending(key, response, payload.get("plan_id"), payload.get("step_id"), future)
         try:
+            limit = self.timeouts.step_ack if timeout is None else timeout
+            start = asyncio.get_running_loop().time()
             await self.send(kind, payload, message_id=key)
-            return await asyncio.wait_for(future, self.timeouts.step_ack if timeout is None else timeout)
-        except TimeoutError:
+            if kind == "observe_request":
+                # Include time queued for a socket write in the observation budget.
+                limit -= asyncio.get_running_loop().time() - start
+            return await asyncio.wait_for(future, limit)
+        except (asyncio.CancelledError, TimeoutError) as exc:
+            # The visual settle budget can expire mid-request. The daemon
+            # may already have sent its reply, but it never became a plan.
+            if kind == "observe_request":
+                self.discarded.append(key)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise CoreError(f"TIMEOUT_WAITING_FOR_{response.upper()}") from None
         finally:
             self.pending.pop(key, None)
@@ -144,8 +171,10 @@ class Session:
             p.future.set_result(payload)
             return True
 
-    async def observe(self, include=("ax_tree", "window", "crop"), *, max_depth=None, max_nodes=None):
-        return await self.ask(
+    async def observe(self, include=("ax_tree", "window", "crop"), *, max_depth=None, max_nodes=None,
+                      verification_only=False):
+        key = str(uuid4())
+        result = await self.ask(
             "observe_request",
             {
                 "include": list(include),
@@ -153,7 +182,12 @@ class Session:
                 "max_nodes": max_nodes or self.tree_limits.max_nodes,
             },
             "observation",
+            timeout=self.timeouts.observation,
+            message_id=key,
         )
+        if verification_only:
+            self.discarded.append(key)
+        return result
 
     async def halo(self, state):
         self.halo_state = state

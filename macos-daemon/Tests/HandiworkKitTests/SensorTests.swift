@@ -97,6 +97,138 @@ struct FrustrationTests {
     }
 }
 
+@Suite("AX display visibility")
+struct AXDisplayTests {
+    private final class Element: PageTreeElement {
+        let snap: AXElementSnapshot
+        let kids: [Element]
+        var snapshots = 0
+        var originReads = 0
+        var childReads = 0
+
+        init(_ role: String, _ frame: CGRect? = nil, kids: [Element] = []) {
+            snap = AXElementSnapshot(role: role, frame: frame)
+            self.kids = kids
+        }
+
+        func snapshot() -> AXElementSnapshot {
+            snapshots += 1
+            return snap
+        }
+
+        func originSnapshot() -> AXElementSnapshot {
+            originReads += 1
+            return snap
+        }
+
+        func children() -> [Element] {
+            childReads += 1
+            return kids
+        }
+
+        func children(limit: Int) -> [Element] { Array(children().prefix(limit)) }
+        func webURL() -> String? { "https://visible.example/page" }
+    }
+
+    let screens = [CGRect(x: 0, y: 0, width: 1440, height: 900),
+                   CGRect(x: -1512, y: 0, width: 1512, height: 982),
+                   CGRect(x: 0, y: -900, width: 1440, height: 900)]
+    // Inside the displays' bounding rectangle but in the gap above the left display.
+    let gap = CGRect(x: -782, y: -298, width: 300, height: 200)
+    let box = CGRect(x: 20, y: 30, width: 100, height: 40)
+
+    @Test(arguments: [true, false], [true, false])
+    func unavailableDisplaysDisablePruning(secondQuery: Bool, fails: Bool) {
+        let frames = AXInspector.screenFrames { _, displays, count in
+            if secondQuery && displays == nil {
+                count?.pointee = 1
+                return .success
+            }
+            count?.pointee = fails ? 1 : 0
+            return fails ? .failure : .success
+        }
+        #expect(frames == [.infinite])
+    }
+
+    @Test(arguments: [[], [CGRect.infinite]])
+    func unknownScreensKeepFramedNodesAndPageOrigin(frames: [CGRect]) {
+        let page = Element("AXWebArea", gap)
+        let window = Element("AXWindow", gap, kids: [page])
+        #expect(!AXNodeConversion.skipsSubtree(page.snap, screens: frames))
+        let hidden = AXElementSnapshot(role: "AXGroup", frame: gap, hidden: true)
+        #expect(AXNodeConversion.skipsSubtree(hidden, screens: frames))
+        for originOnly in [true, false] {
+            let result = WindowPage.read(window, windowSnapshot: window.snap, maxDepth: 3, maxNodes: 10,
+                                         originOnly: originOnly, screens: frames)
+            #expect(result.origin == "https://visible.example")
+            #expect(result.tree.nodes.map(\.role) == (originOnly ? ["AXWindow"] : ["AXWindow", "AXWebArea"]))
+        }
+    }
+
+    @Test func skipsHiddenDockBeforeReadingItsCells() {
+        let cell = Element("AXCell", box)
+        let dock = Element("AXTable", gap, kids: [cell])
+        let visible = Element("AXCell", box)
+        let table = Element("AXTable", box, kids: [visible])
+        let window = Element("AXWindow", box, kids: [dock, table])
+        let tree = AXTreeBuilder.build(roots: [(window, .window)], maxDepth: 3, maxNodes: 3, maxVisits: 4,
+                                       screens: screens)
+        #expect(tree.nodes.map(\.role) == ["AXWindow", "AXTable", "AXCell"])
+        #expect(!tree.truncated)
+        #expect(dock.snapshots == 1 && dock.childReads == 0)
+        #expect(cell.snapshots == 0 && cell.childReads == 0)
+        #expect(table.childReads == 1 && visible.snapshots == 1)
+    }
+
+    @Test func framelessWrapperAndSecondaryScreens() {
+        let left = Element("AXButton", box.offsetBy(dx: -500, dy: 0))
+        let above = Element("AXSlider", box.offsetBy(dx: 0, dy: -300))
+        let partial = Element("AXList", box.offsetBy(dx: 1419, dy: 0))
+        let group = Element("AXGroup", kids: [left, above, partial])
+        let window = Element("AXWindow", box, kids: [Element("AXGroup", .zero, kids: [group])])
+        let tree = AXTreeBuilder.build(roots: [(window, .window)], maxDepth: 6, maxNodes: 10, screens: screens)
+        #expect(tree.nodes.map(\.role) == ["AXWindow", "AXGroup", "AXButton", "AXSlider", "AXList"])
+        #expect(group.childReads == 1 && tree.nodes.last?.parent == 1)
+        #expect(!tree.truncated)
+    }
+
+    @Test func prunedNodesConsumeVisitsButNotDepthOrOutput() {
+        let dock = Element("AXGroup", gap, kids: [Element("AXCell")])
+        let button = Element("AXButton", box)
+        let wrapper = Element("AXGroup", kids: [dock, button])
+        let roots = [(wrapper, AXTreeBuilder.RootKind.window)]
+        let short = AXTreeBuilder.build(roots: roots, maxDepth: 1, maxNodes: 2, maxVisits: 2, screens: screens)
+        #expect(short.truncated && button.snapshots == 0)
+        let full = AXTreeBuilder.build(roots: roots, maxDepth: 1, maxNodes: 2, maxVisits: 3, screens: screens)
+        #expect(!full.truncated && full.nodes.last?.role == "AXButton")
+        #expect(dock.childReads == 0)
+    }
+
+    @Test(arguments: [true, false])
+    func originSearchSkipsDockEvenWhenTreeTruncated(originOnly: Bool) {
+        let cell = Element("AXCell", box)
+        let dock = Element("AXList", gap, kids: [cell])
+        let page = Element("AXWebArea", box)
+        let window = Element("AXWindow", box, kids: [dock, Element("AXGroup", kids: [page])])
+        let result = WindowPage.read(window, windowSnapshot: window.snap, maxDepth: 1, maxNodes: 1,
+                                     originOnly: originOnly, screens: screens)
+        #expect(result.tree.truncated == !originOnly)
+        #expect(result.origin == "https://visible.example")
+        #expect(dock.originReads == 1 && dock.childReads == 0)
+        #expect(cell.snapshots == 0 && cell.originReads == 0)
+    }
+
+    @Test func offScreenWindowHasNoOriginOrChildren() {
+        let window = Element("AXWindow", gap, kids: [Element("AXWebArea", box)])
+        for originOnly in [true, false] {
+            let result = WindowPage.read(window, windowSnapshot: window.snap, maxDepth: 3, maxNodes: 10,
+                                         originOnly: originOnly, screens: screens)
+            #expect(result.tree.nodes.isEmpty && !result.tree.truncated && result.origin == nil)
+        }
+        #expect(window.childReads == 0)
+    }
+}
+
 @Suite("AX tree, selectors and hashing")
 struct AXTreeTests {
     let tree = FixtureFactory.tree()
@@ -503,6 +635,7 @@ struct RecorderTests {
         let down = r.handle(ev(.leftDown, at: 10, p))
         #expect(down.finalized.isEmpty && down.capture == .pointer(p))
         #expect(r.flushDue(now: 10.2).isEmpty)
+        _ = r.handle(ev(.leftUp, at: 10.22, p))
         let dbl = r.handle(ev(.leftDown, at: 10.25, CGPoint(x: -699, y: 301), clicks: 2))
         #expect(dbl.finalized.map(\.actionType) == [.doubleClick])
         #expect(dbl.finalized[0].x == -700)
@@ -511,6 +644,7 @@ struct RecorderTests {
         #expect(r.flushDue(now: 11).isEmpty)
 
         _ = r.handle(ev(.leftDown, at: 20, CGPoint(x: 5, y: 5)))
+        _ = r.handle(ev(.leftUp, at: 20.1, CGPoint(x: 5, y: 5)))
         let flushed = r.flushDue(now: 20.6)
         #expect(flushed.map(\.actionType) == [.click] && flushed[0].seq == 1)
     }

@@ -393,10 +393,10 @@ private final class TestClock: DaemonClock, @unchecked Sendable {
             let h = Harness()
             h.deliver(observe)
             #expect(await h.waitUntil { !h.sink.messages("observation").isEmpty })
-            h.deliver(plan)
+            h.deliver(plan, observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.confirms.last?.reason == .autopilot })
             h.probe.unreadablePointReads = blank
-            h.deliver(click)
+            h.deliver(click, observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.results.count == 1 })
             #expect(h.sink.results[0].ok == ok && h.actuator.performed.count == (ok ? 1 : 0))
         }
@@ -741,5 +741,132 @@ private final class TestClock: DaemonClock, @unchecked Sendable {
         #expect(ConfirmationPolicy.isSensitive(bundle, benchmark: true, defaults: defaults))
         defaults.removeObject(forKey: "extraSensitiveApps")
         #expect(!ConfirmationPolicy.isSensitive(bundle, benchmark: true, defaults: defaults))
+    }
+}
+
+@MainActor
+@Suite struct StepDeadlineTests {
+    private func advance(_ clock: TestClock, until ready: () -> Bool) async {
+        for _ in 0..<420 {
+            if ready() { return }
+            clock.advance(0.01)
+            try? await Task.sleep(for: .milliseconds(3))
+        }
+    }
+
+    @Test func replayCanSkipOnlyTheDigest() async throws {
+        let h = Harness()
+        h.observer.beforeHash = { Issue.record("unrequested tree walk") }
+        h.deliver(previewJSON())
+        h.pressSpace()
+        h.deliver(stepJSON(extra: #","x":428,"y":318,"include_post_ax_hash":false"#))
+        #expect(await h.waitUntil { h.sink.results.count == 1 })
+        let result = try #require(h.sink.results.first)
+        #expect(result.ok && result.postAXHash == nil)
+        #expect(h.actuator.performed.count == 1)
+        h.core.connectionDidClose()
+    }
+
+    @Test func slowHashDoesNotConsumeTheStepBudget() async throws {
+        let clock = TestClock()
+        let h = Harness(clock: clock) { $0.settleDelay = 0.15 }
+        h.observer.beforeHash = { await clock.sleep(8) }
+        h.deliver(previewJSON())
+        clock.advance(0.125)
+        h.pressSpace()
+        h.deliver(stepJSON())
+        await advance(clock) { !h.sink.results.isEmpty }
+        let result = try #require(h.sink.results.first)
+        #expect(result.ok && result.postAXHash == nil)
+        #expect((300...500).contains(result.elapsedMs))
+        h.core.connectionDidClose()
+    }
+
+    @Test func slowPostClickFocusStillAllowsHash() async throws {
+        let clock = TestClock()
+        let h = Harness(clock: clock) { $0.settleDelay = 0.15 }
+        h.deliver(previewJSON())
+        clock.advance(0.125)
+        h.pressSpace()
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        h.probe.onFocusRead = { _ in _ = gate.wait(timeout: .now() + 3) }
+        h.deliver(stepJSON())
+        await advance(clock) { !h.sink.results.isEmpty }
+        let result = try #require(h.sink.results.first)
+        #expect(result.ok && result.postAXHash == h.observer.hash)
+        #expect((240...500).contains(result.elapsedMs))
+        h.core.connectionDidClose()
+    }
+
+    @Test func lateReadableTargetIsPressedOnce() async throws {
+        let clock = TestClock()
+        let h = Harness(clock: clock)
+        h.deliver(#"{"id":"o","ts":1,"type":"observe_request","payload":{"include":["ax_tree"],"max_depth":3,"max_nodes":50}}"#)
+        try #require(await h.waitUntil { !h.sink.messages("observation").isEmpty })
+        h.deliver(previewJSON(), observationID: h.latestID)
+        clock.advance(0.125)
+        h.pressSpace()
+        h.probe.unreadablePointReads = 100
+        h.deliver(stepJSON(), observationID: h.latestID)
+        await advance(clock) { clock.now() >= 1.3 }
+        #expect(h.actuator.performed.isEmpty)
+        h.probe.unreadablePointReads = 0
+        await advance(clock) { !h.sink.results.isEmpty }
+        #expect(h.sink.results.map(\.ok) == [true] && h.actuator.performed.count == 1)
+        h.core.connectionDidClose()
+    }
+
+    @Test func emergencyReplyCanLeaveWhileMainActorIsBlocked() async throws {
+        let clock = TestClock()
+        let h = Harness(clock: clock) { $0.settleDelay = 0 }
+        let sent = DispatchSemaphore(value: 0)
+        let calls = CallCount()
+        h.sink.emergency = { envelope in
+            if case .executionResult(let result) = envelope.message, result.errorCode == .timeout {
+                calls.record()
+                sent.signal()
+            }
+        }
+        // Simulate unrelated synchronous work on main. Only the off-main send can unblock it.
+        func blockMain() {
+            clock.advance(4)
+            #expect(sent.wait(timeout: .now() + 1) == .success)
+        }
+        h.observer.beforeHash = { blockMain() }
+        h.deliver(previewJSON())
+        clock.advance(0.125)
+        h.pressSpace()
+        h.deliver(stepJSON())
+        try #require(await h.waitUntil { calls.value == 1 && h.core.executingPlanID == nil })
+        #expect(h.sink.results.isEmpty)
+        h.core.connectionDidClose()
+    }
+
+    @Test func blockedTargetCannotPressAfterDeadlineOrReplyTwice() async throws {
+        let clock = TestClock()
+        let h = Harness(clock: clock)
+        h.deliver(previewJSON())
+        clock.advance(0.125)
+        h.pressSpace()
+        let gate = DispatchSemaphore(value: 0)
+        let started = CallCount()
+        h.probe.onPointRead = { _ in
+            started.record()
+            _ = gate.wait(timeout: .now() + 3)
+            return nil
+        }
+        let sink = h.sink
+        sink.emergency = { result in Task { @MainActor in sink.send(result) } }
+        defer { sink.emergency = nil }
+        h.deliver(stepJSON())
+        try #require(await h.waitUntil { started.value == 1 })
+        clock.advance(4)
+        try #require(await h.waitUntil { !h.sink.results.isEmpty })
+        gate.signal()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(h.sink.results.map(\.errorCode) == [.timeout])
+        #expect(h.sink.results.first?.elapsedMs == 4000 && h.actuator.performed.isEmpty)
+        h.core.connectionDidClose()
     }
 }

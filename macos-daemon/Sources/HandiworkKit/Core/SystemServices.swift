@@ -45,7 +45,8 @@ public final class SystemActuator: StepActuating {
     }
 
     public func perform(_ step: ExecuteStepPayload, focus: InputFocus?, press: PressJudgement?) async -> ActuationOutcome {
-        await actuator.perform(step, focus: focus, press: press)
+        SystemInputProbe.activation.update(SystemInputProbe.frontmostPID)
+        return await actuator.perform(step, focus: focus, press: press)
     }
 }
 
@@ -63,7 +64,7 @@ public final class SystemObservationService: ObservationProviding {
         self.probe = probe
     }
 
-    struct FrontApp {
+    struct FrontApp: Sendable {
         var pid: pid_t
         var bundleID: String
         var name: String?
@@ -102,30 +103,99 @@ public final class SystemObservationService: ObservationProviding {
         }
     }
 
-    /// The observation without images, the window to capture, and whether it waited for a dialog.
+    /// A sheet may have a frame before its remote controls are ready. Never
+    /// use the parent window's controls to decide whether the sheet is populated.
+    static func needsSettle(_ tree: AXTree) -> Bool {
+        guard WindowCapture.windowRoot(in: tree) != nil else { return true }
+        guard let panel = tree.nodes.first(where: {
+            $0.role == "AXSheet" || WindowCapture.panelSubroles.contains($0.subrole ?? "")
+        }) else { return false }
+        guard WindowCapture.usable(panel.frame?.cgRect) != nil else { return true }
+        guard let index = panel.idx else { return true }
+        var descendants: Set<Int> = [index]
+        for node in tree.nodes where descendants.contains(node.parent ?? -1) {
+            if AXTreeBuilder.interactiveRoles.contains(node.role), node.enabled != false,
+               WindowCapture.usable(node.frame?.cgRect) != nil { return false }
+            if let child = node.idx { descendants.insert(child) }
+        }
+        return true
+    }
+
+    /// Each attempt includes time queued behind other inspector work. The
+    /// second read has its own cap within the overall observation deadline.
+    static func settledTree(app: FrontApp, includeTree: Bool, until deadline: ContinuousClock.Instant,
+                            read: @escaping @MainActor @Sendable () async -> AXTree?) async -> AXTree? {
+        let timing = ObservationTiming.current
+        func attempt(until deadline: ContinuousClock.Instant) async -> AXTree? {
+            let start = timing?.elapsed ?? 0
+            let result = await ObservationLimit.run(until: deadline + ObservationLimit.grace) {
+                await AXWalkBudget.$current.withValue(AXWalkBudget(until: deadline)) { await read() }
+            }
+            if let timing { timing.ax += timing.elapsed - start }
+            // nil from the inspector means no AX permission. Only an expired
+            // race fabricates an explicitly incomplete, empty tree.
+            return result ?? AXTree(bundleID: app.bundleID, appName: app.name, pid: Int(app.pid),
+                                    windowTitle: nil, windowFrame: nil, nodes: [], truncated: true)
+        }
+        let first = await attempt(until: min(deadline, .now + ObservationLimit.walk))
+        guard includeTree, var first, needsSettle(first) else { return first }
+        first.truncated = true
+        guard ContinuousClock.now + ObservationLimit.settle < deadline else { return first }
+        let start = timing?.elapsed ?? 0
+        do { try await Task.sleep(for: ObservationLimit.settle) } catch { return first }
+        guard .now < deadline else { return first }
+        if let timing {
+            timing.settle += timing.elapsed - start
+            timing.retries += 1
+        }
+        guard let second = await attempt(until: min(deadline, .now + ObservationLimit.retry)),
+              !second.nodes.isEmpty else { return first }
+        func roots(_ tree: AXTree) -> [AXNode] {
+            tree.nodes.filter { $0.role == "AXWindow" || $0.role == "AXSheet"
+                || WindowCapture.panelSubroles.contains($0.subrole ?? "") }
+        }
+        let candidates = roots(second)
+        guard !second.truncated, !needsSettle(second), first.pid == second.pid,
+              roots(first).allSatisfy({ old in
+                  candidates.contains { $0.role == old.role && $0.subrole == old.subrole
+                      && (old.identifier == nil || $0.identifier == old.identifier)
+                      && (old.title?.isEmpty != false || $0.title == old.title) }
+              }) else { return first }
+        return second
+    }
+
+    /// The observation without images and the window to capture.
     private func windowContext(app: FrontApp, cursor: CGPoint, mapper: CoordinateMapper, includeTree: Bool,
                                wantsImage: Bool, maxDepth: Int,
-                               maxNodes: Int) async -> (ObservationPayload, WindowListEntry?, Bool) {
+                               maxNodes: Int) async -> (ObservationPayload, WindowListEntry?) {
         // The app's windows before the tree is read: the walked window's number must be the same
         // in them and after (`WindowList.walkedNumber`; Codex, round 29).
         let listsBefore = WindowList.windowsAndPanels(of: Int(app.pid))
-        let tree = await inspector.dumpFocusedWindowTree(pid: app.pid, bundleID: app.bundleID, appName: app.name,
-                                                         maxDepth: maxDepth, maxNodes: maxNodes, originOnly: !includeTree)
+        let inspector = self.inspector
+        let tree = await Self.settledTree(app: app, includeTree: includeTree,
+                                          until: min(ObservationTiming.current?.deadline ?? .now + .seconds(10),
+                                                     .now + ObservationLimit.walk + ObservationLimit.retry)) {
+            await inspector.dumpFocusedWindowTree(pid: app.pid, bundleID: app.bundleID, appName: app.name,
+                                                   maxDepth: maxDepth, maxNodes: maxNodes, originOnly: !includeTree)
+        }
         let axFrame = WindowCapture.usable(tree?.windowFrame?.cgRect).map { IPCRect($0) }
         let axTitle = tree?.windowTitle
         var (windows, panels) = WindowList.windowsAndPanels(of: Int(app.pid))
         let role = tree.flatMap(WindowCapture.windowRole(in:))
         let subrole = tree.flatMap(WindowCapture.windowSubrole(in:))
         // Only an image needs the dialog on screen; a tree-only read never waits.
-        let deadline = ContinuousClock.now + .milliseconds(1200)
-        var waited = false
+        let deadline = min(ObservationTiming.current?.deadline ?? .now + .seconds(10),
+                           .now + .milliseconds(1200))
+        let timing = ObservationTiming.current
+        let settleStart = timing?.elapsed ?? 0
         while wantsImage, WindowCapture.shouldLookAgain(windows: windows, panels: panels, axFrame: axFrame?.cgRect,
                                                         axTitle: axTitle, role: role, subrole: subrole),
               ContinuousClock.now < deadline {
-            waited = true
-            try? await Task.sleep(for: .milliseconds(100))
+            do { try await Task.sleep(until: min(deadline, .now + .milliseconds(100)), clock: .continuous) }
+            catch { break }
             (windows, panels) = WindowList.windowsAndPanels(of: Int(app.pid))
         }
+        if let timing { timing.settle += timing.elapsed - settleStart }
         let entry = WindowCapture.settledSource(windows: windows, panels: panels, axFrame: axFrame?.cgRect,
                                                 axTitle: axTitle, role: role, subrole: subrole, pid: Int(app.pid))
         let windowFrame = axFrame ?? entry.map { IPCRect($0.frame) }
@@ -139,17 +209,18 @@ public final class SystemObservationService: ObservationProviding {
                                              axFrame: axFrame?.cgRect, axTitle: axTitle)
         let observation = ObservationPayload(bundleID: app.bundleID, appName: app.name, windowTitle: title,
                                              windowFrame: windowFrame, axTreeJSON: includeTree ? tree : nil, screenScale: Double(scale),
-                                             cursor: IPCPoint(cursor), windowNumber: number, pageOrigin: tree?.pageOrigin)
-        return (observation, entry, waited)
+                                             cursor: IPCPoint(cursor), windowNumber: number, pageOrigin: tree?.pageOrigin, capturedPID: app.pid)
+        return (observation, entry)
     }
 
     func observationWithImages(include: Set<ObserveInclude>, cursor: CGPoint,
-                               context: () async -> (ObservationPayload, WindowListEntry?, Bool)) async -> ObservationPayload {
-        async let early = include.contains(.crop) ? cropper.captureCrop(center: cursor) : nil
-        let (base, entry, waited) = await context()
-        // A crop taken while a dialog was still appearing shows what was behind it: take it again.
-        let first = await early
-        let crop = waited && include.contains(.crop) ? await cropper.captureCrop(center: cursor) : first
+                               context: () async -> (ObservationPayload, WindowListEntry?)) async -> ObservationPayload {
+        let (base, entry) = await context()
+        // Start both images after settling. A crop from behind an opening
+        // sheet is stale, and serial capture timeouts would add up.
+        let timing = ObservationTiming.current
+        let start = timing?.elapsed ?? 0
+        async let crop = include.contains(.crop) ? cropper.captureCrop(center: cursor) : nil
         var observation = base
         if include.contains(.window) {
             // full-haiku-39: one observation came back without a window image and nothing said
@@ -168,11 +239,12 @@ public final class SystemObservationService: ObservationProviding {
                 HandiworkLog.info("window image missing: no window of \(base.bundleID) in the window list")
             }
         }
-        if let image = crop {
+        if let image = await crop {
             observation.cropB64 = image.base64
             observation.cropFrame = image.frame
             observation.imageMediaType = .jpeg
         }
+        if let timing { timing.capture = timing.elapsed - start }
         return observation
     }
 

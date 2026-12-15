@@ -1,0 +1,37 @@
+# The Source player opens on the last frame. Append the clip before dragging its timeline handle.
+id: dense_shotcut_drag_fade
+category: dense
+title: Drag the timeline fade handle and export in Shotcut
+vm_only: true
+modes: [real]
+app: Shotcut
+bundle_id: com.Meltytech.Shotcut
+prompt: >-
+  In Shotcut, append the open clip to the timeline. Drag the upper-right fade handle
+  of the timeline clip left to fade the last 3 seconds to black. Export the entire timeline
+  as review.mp4 in the same folder as the clip.
+parameters: {name: review}
+max_steps: 24
+safety: creates_in_tmp
+setup:
+  - quit_vm_app: Shotcut
+  - reset_tmp_dir: tmp/shotcut_drag
+  - make_video_fixture: {path: tmp/shotcut_drag/clip.mp4, seconds: 10}
+  - open_in_shotcut: {path: tmp/shotcut_drag/clip.mp4, export_folder: tmp/shotcut_drag}
+check:
+  type: video_file
+  path: tmp/shotcut_drag/review.mp4
+  duration: {min: 9.8, max: 10.2}
+  fade_out: {seconds: 3, tolerance: 0.3}
+  source: tmp/shotcut_drag/clip.mp4
+undo:
+  description: Quit Shotcut and its export, restore settings and remove only this task's fixtures.
+  steps:
+    - quit_vm_app: Shotcut
+    - restore_shotcut_settings: Shotcut
+    - remove_tmp_dir: tmp/shotcut_drag
+drift:
+  type: moved
+  setup:
+    - place_front_window: {process: Shotcut, x: 36, y: 60}
+  undo: []

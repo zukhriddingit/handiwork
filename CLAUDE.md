@@ -28,12 +28,12 @@ All messages are JSON envelopes: `{"id": "<uuid>", "ts": <epoch_ms>, "type": "<e
   - `observation`: reply to `observe_request`. `{bundle_id, app_name, window_title, window_frame, ax_tree_json, window_b64, window_image_size, crop_b64, crop_frame, screen_scale, cursor}`.
   - `execution_result`: `{plan_id, step_id, ok, error_code, post_ax_hash, elapsed_ms}`.
   - `user_confirm_plan`: `{plan_id, approved, reason}` (triggered by `Space` / `Esc` / mouse jiggle / autopilot).
-  - `recorded_action`: `{seq, action_type, x, y, key, text, modifiers, ax_selector, ax_node, anchor_crop_b64, ...}` (during Watch-Once recording).
+  - `recorded_action`: `{seq, action_type, x, y, to_x, to_y, duration_ms, hold_ms, key, text, modifiers, ax_selector, ax_node, anchor_crop_b64, to_ax_selector, to_ax_node, to_anchor_crop_b64, ...}` (during Watch-Once recording).
   - `ghost_guide_advanced`: `{step_id, clicked_inside, x, y}` when the user clicks during a ghost-guide step.
 - **Python -> Swift**:
   - `hud_tooltip`: `{x, y, title, markdown_body, confidence, memory_hint}` (Hover-Ask).
-  - `flight_path_preview`: `{plan_id, source: "compiled_skill" | "hybrid_vlm", estimated_ms, auto_confirm, steps: [{step_id, index, x, y, bbox, action, label, risk_level}]}`.
-  - `execute_step`: `{plan_id, step_id, action: "click" | "double_click" | "right_click" | "type" | "hotkey" | "scroll", x, y, text, key, modifiers, dx, dy, risk_level, confirmed}`.
+  - `flight_path_preview`: `{plan_id, source: "compiled_skill" | "hybrid_vlm", estimated_ms, auto_confirm, steps: [{step_id, index, x, y, bbox, to_x, to_y, to_bbox, duration_ms, hold_ms, modifiers, action, label, risk_level}]}`.
+  - `execute_step`: `{plan_id, step_id, action: "click" | "double_click" | "right_click" | "hover" | "drag" | "type" | "hotkey" | "scroll", x, y, to_x, to_y, duration_ms, hold_ms, text, key, modifiers, dx, dy, risk_level, confirmed, include_post_ax_hash?}`. The optional boolean defaults to true. Compiled replay can omit the hash read because it verifies its own postconditions.
   - `ghost_guide_step`: `{step_id, bbox, instruction, advance_on_click}`.
   - `cursor_halo_state`: `{state: "idle" | "frustrated" | "thinking" | "compiled_ready" | "executing" | "healing"}`.
   - `observe_request`: `{include, max_depth, max_nodes}`. The daemon answers with `observation` whose `reply_to` is this message's `id`.
@@ -41,6 +41,8 @@ All messages are JSON envelopes: `{"id": "<uuid>", "ts": <epoch_ms>, "type": "<e
 - **Either direction**: `error`: `{code, message}`.
 
 Rules that are easy to miss:
+- `hover` moves to x,y and dwells for `duration_ms` (100–2000 ms, default 300) without pressing a button or key.
+- `drag` requires distinct endpoints. The press dwell defaults to 80 ms (0–1000) and travel to 450 ms (100–3000, capped at 2200 for a dwell over 200 ms). Drops on Trash, Bin or a delete target require physical Space.
 - A plan ends when the core sends `clear_overlay {"what": "flight_path"}`. There is no separate plan-finished message.
 - After approval, the daemon may send `user_confirm_plan` again with `approved: false` (reason `mouse_jiggle` or `esc`). That aborts the plan.
 - Every `execute_step` gets exactly one `execution_result`, including a malformed one (`BAD_REQUEST`). `error` is only for messages whose ids cannot be read.

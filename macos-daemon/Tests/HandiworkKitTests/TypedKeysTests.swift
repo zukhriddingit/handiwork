@@ -468,7 +468,7 @@ import Testing
 
     // MARK: Codex's fourth round
 
-    @Test func anUnreadableFocusAtDispatchNeedsSpaceForAReturn() async {
+    @Test func anUnreadableFocusAtDispatchAbortsAnchoredReturn() async {
         let press = #"{"step_id":"s1","index":1,"x":null,"y":null,"bbox":null,"action":"hotkey","label":"key","risk_level":"caution","key":"return","modifiers":[]}"#
         let h = Harness()
         h.deliver(Self.plan("u1", press))
@@ -476,7 +476,7 @@ import Testing
         h.probe.simulatedFocus = nil  // the read fails (an AX timeout) as the step is due
         h.deliver(stepJSON(plan: "u1", step: "s1", action: "hotkey", risk: .caution, confirmed: false, extra: #","key":"return","modifiers":[]"#))
         #expect(await h.waitUntil { h.sink.results.count == 1 })
-        #expect(h.sink.results[0].errorCode == .destructiveNotConfirmed && h.actuator.performed.isEmpty)
+        #expect(h.sink.results[0].errorCode == .userAbort && h.actuator.performed.isEmpty)
         // Typed text is refused at an unreadable focus before that (no field to type into).
         let typed = Harness()
         typed.deliver(Self.plan("u2", Self.typeStep(#"hi\n"#)))

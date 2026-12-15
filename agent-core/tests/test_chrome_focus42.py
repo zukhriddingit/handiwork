@@ -1137,15 +1137,13 @@ async def test_a_match_while_the_learned_sheet_is_missing_waits_for_the_sheet(mo
     assert target is not None
 
 
-async def test_a_learned_sheet_that_never_comes_is_waited_for_then_left_to_the_selector(monkeypatch):
-    """As in round 41: after the whole wait, the selector decides (Codex, fourteenth round: an
-    incidental dialog seen when learning must not fail a correct window control)."""
+async def test_a_learned_sheet_that_never_comes_blocks_the_window_selector(monkeypatch):
     monkeypatch.setattr(skill_executor, "DIALOG_WAIT_S", 3.0)
     replay, _, _, _, state = moved_replay(monkeypatch, before=sheet_flow(None))
     replay.context["dialogs"]["s4"] = [["AXSheet", None, None]]
     replay.run.fresh = False
     target = await replay.live_target(TOGGLE, ["ax"])
-    assert state["reads"] >= 10 and target is not None and target.node["idx"] == 20
+    assert state["reads"] >= 10 and target is None
 
 
 @pytest.mark.parametrize("sheet", [True, False])
@@ -1205,12 +1203,15 @@ async def test_after_typing_the_picture_path_judges_the_target_on_the_pictures_o
     a dialog that came up after the typing was not up yet."""
     replay, _, _, _, state = moved_replay(monkeypatch, before=lambda s: page(focused=True))
     state["fresh_look"] = lambda: page(focused=True, sheet=True) | {"window_b64": "picture"}
+    async def refresh(include):
+        replay.run.obs = await replay.run.session.observe(include)
+    replay.run.refresh = refresh
     run = replay.run
     run.observe = lambda obs: setattr(run, "obs", obs)
     replay.after_typing = after_typing
     replay.target = lambda step, allowed: Target(600, 300, None, "phash")
     target = await replay.live_target(IMAGE_STEP, ["phash"])
-    assert (target is None) == after_typing  # otherwise as on HEAD: the earlier tree is kept
+    assert target is None
 
 
 class WindowAfterTyping(Field):
@@ -1221,6 +1222,10 @@ class WindowAfterTyping(Field):
         snap = super().snapshot()
         if self.typed and self.stage == 3:
             snap["window_frame"] = dict(snap["window_frame"], x=snap["window_frame"]["x"] + 300)
+            # The observed controls moved with their window.
+            for node in snap["ax_tree_json"]["nodes"]:
+                if frame := node.get("frame"):
+                    node["frame"] = dict(frame, x=frame["x"] + 300)
         return snap
 
 

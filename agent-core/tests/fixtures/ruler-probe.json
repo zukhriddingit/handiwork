@@ -1,0 +1,164 @@
+{
+  "window_frame": {
+    "h": 681,
+    "w": 1024,
+    "x": 0,
+    "y": 30
+  },
+  "window_image_size": {
+    "h": 851,
+    "w": 1280
+  },
+  "window_number": 2635,
+  "window_title": "Untitled - 1280x720 30.00fps 2ch - Shotcut",
+  "ax_tree_json": {
+    "nodes": [
+      {
+        "idx": 0,
+        "parent": -1,
+        "role": "AXWindow",
+        "title": "Untitled - 1280x720 30.00fps 2ch - Shotcut",
+        "frame": {
+          "h": 681,
+          "w": 1024,
+          "x": 0,
+          "y": 30
+        }
+      },
+      {
+        "idx": 62,
+        "parent": 61,
+        "role": "AXTextField",
+        "value": "00:00:10.000",
+        "frame": {
+          "h": 21,
+          "w": 97,
+          "x": 410,
+          "y": 383
+        }
+      },
+      {
+        "idx": 63,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": " / ",
+        "frame": {
+          "h": 31,
+          "w": 12,
+          "x": 527,
+          "y": 378
+        }
+      },
+      {
+        "idx": 64,
+        "parent": 0,
+        "role": "AXStaticText",
+        "description": "Total Duration",
+        "value": "00:00:10.000",
+        "frame": {
+          "h": 27,
+          "w": 88,
+          "x": 542,
+          "y": 380
+        }
+      },
+      {
+        "idx": 75,
+        "parent": 0,
+        "role": "AXStaticText",
+        "description": "In Point",
+        "value": "--:--:--.---",
+        "frame": {
+          "h": 27,
+          "w": 84,
+          "x": 640,
+          "y": 380
+        }
+      },
+      {
+        "idx": 76,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": " / ",
+        "frame": {
+          "h": 31,
+          "w": 12,
+          "x": 727,
+          "y": 378
+        }
+      },
+      {
+        "idx": 104,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "Output",
+        "frame": {
+          "h": 16,
+          "w": 157,
+          "x": 8,
+          "y": 504
+        }
+      },
+      {
+        "idx": 105,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "V1",
+        "frame": {
+          "h": 19,
+          "w": 153,
+          "x": 8,
+          "y": 528
+        }
+      },
+      {
+        "idx": 110,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:00",
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 168,
+          "y": 508
+        }
+      },
+      {
+        "idx": 111,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:04",
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 294,
+          "y": 508
+        }
+      },
+      {
+        "idx": 112,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "00:00:08",
+        "frame": {
+          "h": 16,
+          "w": 56,
+          "x": 421,
+          "y": 508
+        }
+      },
+      {
+        "idx": 113,
+        "parent": 0,
+        "role": "AXStaticText",
+        "value": "clip.mp4<br>00:00:10.000",
+        "frame": {
+          "h": 32,
+          "w": 81,
+          "x": 392,
+          "y": 515
+        }
+      }
+    ]
+  }
+}

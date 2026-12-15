@@ -49,6 +49,8 @@ class Chrome(Daemon):
             tree[-1]["value"] = str(int(self.stage == 4))
             if self.narrow:
                 tree[-1]["frame"]["x"] = 650
+        if not any(n["role"] == "AXWindow" for n in tree):
+            tree.insert(0, dict(idx=9999, role="AXWindow"))
         self.tree_now = tree
         width, height = (760, 640) if self.narrow else (1024, 678)
         return self.obs | dict(

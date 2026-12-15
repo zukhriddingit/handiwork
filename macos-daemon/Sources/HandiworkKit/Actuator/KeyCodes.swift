@@ -45,7 +45,7 @@ public enum KeyCodes {
 
     /// A control character that typed text may not carry: AppKit binds such characters to commands
     /// (ESC is cancelOperation:, DEL deleteBackward:), so posting one as text runs that command
-    /// unjudged. Tab and the line breaks are typed as their keys.
+    /// unjudged. Tab and line breaks are isolated by the typing loop.
     public static func isUntypable(_ unit: UTF16.CodeUnit) -> Bool {
         if unit == 0x09 || isLineBreak(unit) { return false }
         // AppKit's function-key characters (U+F700...U+F8FF: NSDeleteFunctionKey is

@@ -1,0 +1,637 @@
+{
+ "skill": {
+  "skill_id": "dense_shotcut_weekly_moved",
+  "version": 1,
+  "name": "In Shotcut drag the only Playlist clip to the very start of V1, so the clip begins at 00:00:00.000. Put the playhead at 00:00:06.000 by typing it in the player's timecode field and pressing Return, and trim the end of the clip to the playhead, then put the playhead back at 00:00:00.000 the same way. The trim is right when the player's Total Duration reads 00:00:06.000. Drag the top right fade handle to add a video fade to black, then in the Filters panel set the Fade Out Video duration to 00:00:01.500 and press Return. In the Filters panel add the Text: Simple video filter to the timeline clip, choose its Lower Third preset and change its text to exactly EMBER. Export the Timeline with the Default preset in the current export folder. Type just weekly-ember for the filename, keeping the .mp4 extension. Export once. If a job is running in Jobs, let it finish.",
+  "bundle_id": "com.Meltytech.Shotcut",
+  "window_context": "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut",
+  "source": "vlm_trace",
+  "intent_triggers": [
+   "In Shotcut drag the only Playlist clip to the very start of V1, so the clip begins at 00:00:00.000. Put the playhead at 00:00:06.000 by typing it in the player's timecode field and pressing Return, and trim the end of the clip to the playhead, then put the playhead back at 00:00:00.000 the same way. The trim is right when the player's Total Duration reads 00:00:06.000. Drag the top right fade handle to add a video fade to black, then in the Filters panel set the Fade Out Video duration to 00:00:01.500 and press Return. In the Filters panel add the Text: Simple video filter to the timeline clip, choose its Lower Third preset and change its text to exactly EMBER. Export the Timeline with the Default preset in the current export folder. Type just weekly-ember for the filename, keeping the .mp4 extension. Export once. If a job is running in Jobs, let it finish."
+  ],
+  "parameters": [
+   "text",
+   "text_2",
+   "text_3",
+   "text_4",
+   "episode",
+   "output_name"
+  ],
+  "steps": [
+   {
+    "action": "drag",
+    "label": "Drag ember.mp4 clip from the Playlist panel to the start of the V1 track in the timeline",
+    "modifiers": [],
+    "step_id": "s1",
+    "risk_level": "caution",
+    "ax_selector": {
+     "role": "AXSplitGroup",
+     "identifier": "QApplication.MainWindow.PlaylistDock.dockWidgetContents.stackedWidget.page_2.splitter",
+     "ancestor_roles": [
+      "AXGroup",
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      null,
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.047,
+     0.253
+    ],
+    "visual_anchor_phash": "90f06d69f0927a6d",
+    "grip_offset": {
+     "dx": -151.872,
+     "dy": -69.46000000000001
+    },
+    "to_offset": {
+     "dx": 121.85600000000001,
+     "dy": 371.96000000000004
+    },
+    "duration_ms": 450,
+    "hold_ms": 80
+   },
+   {
+    "action": "click",
+    "label": "Click the player timecode field",
+    "modifiers": [],
+    "step_id": "s2",
+    "risk_level": "safe",
+    "depends_on": [
+     "s1"
+    ],
+    "ax_selector": {
+     "role": "AXTextField",
+     "identifier": "QApplication.MainWindow.centralWidget.Player.DockToolBar.TimeSpinBox.TimeSpinBoxLineEdit",
+     "ancestor_roles": [
+      "AXIncrementor",
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "Current position",
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.44775390625,
+     0.5345588235294118
+    ],
+    "visual_anchor_phash": "81d9b9d1c5267e26"
+   },
+   {
+    "action": "type",
+    "label": "Player timecode field",
+    "modifiers": [],
+    "step_id": "s3",
+    "risk_level": "caution",
+    "depends_on": [
+     "s2"
+    ],
+    "text": "{{text}}"
+   },
+   {
+    "action": "hotkey",
+    "label": "Press Return to commit the typed timecode 00:00:06.000 in the player timecode field",
+    "key": "Return",
+    "modifiers": [],
+    "step_id": "s4",
+    "risk_level": "caution",
+    "depends_on": [
+     "s3"
+    ]
+   },
+   {
+    "action": "drag",
+    "label": "Drag the clip's right trim edge in V1 to the playhead at 6.000 s",
+    "modifiers": [],
+    "step_id": "s5",
+    "risk_level": "caution",
+    "depends_on": [
+     "s4"
+    ],
+    "ax_selector": null,
+    "relative_window_xy": [
+     0.3961,
+     0.8023999999999999
+    ],
+    "visual_anchor_phash": "c0e1e0391f1f1ece",
+    "to_offset": {
+     "dx": -58.367999999999995,
+     "dy": 0.0
+    },
+    "duration_ms": 450,
+    "hold_ms": 80
+   },
+   {
+    "action": "drag",
+    "label": "Grip the V1 clip's right trim edge just inside the visible edge and release past the 6.000 s playhead to correct the overshoot",
+    "modifiers": [],
+    "step_id": "s6",
+    "risk_level": "caution",
+    "depends_on": [
+     "s5"
+    ],
+    "ax_selector": null,
+    "relative_window_xy": [
+     0.34951,
+     0.8023999999999999
+    ],
+    "visual_anchor_phash": "e0e1491a3e1d1ede",
+    "to_offset": {
+     "dx": -24.77055999999999,
+     "dy": 0.0
+    },
+    "duration_ms": 450,
+    "hold_ms": 80
+   },
+   {
+    "action": "click",
+    "label": "Player timecode field (00:00:06.000)",
+    "modifiers": [],
+    "step_id": "s7",
+    "risk_level": "safe",
+    "depends_on": [
+     "s6"
+    ],
+    "ax_selector": {
+     "role": "AXTextField",
+     "identifier": "QApplication.MainWindow.centralWidget.Player.DockToolBar.TimeSpinBox.TimeSpinBoxLineEdit",
+     "ancestor_roles": [
+      "AXIncrementor",
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "Current position",
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.44775390625,
+     0.5345588235294118
+    ],
+    "visual_anchor_phash": "81d9b9d1c5267e26"
+   },
+   {
+    "action": "type",
+    "label": "Type 00:00:00.000 into the focused player timecode field",
+    "modifiers": [],
+    "step_id": "s8",
+    "risk_level": "caution",
+    "depends_on": [
+     "s7"
+    ],
+    "text": "{{text_2}}"
+   },
+   {
+    "action": "hotkey",
+    "label": "Press Return to commit 00:00:00.000 in the player timecode field",
+    "key": "Return",
+    "modifiers": [],
+    "step_id": "s9",
+    "risk_level": "caution",
+    "depends_on": [
+     "s8"
+    ]
+   },
+   {
+    "action": "hover",
+    "label": "V1 clip top-right corner to reveal the fade handle",
+    "modifiers": [],
+    "step_id": "s10",
+    "risk_level": "safe",
+    "depends_on": [
+     "s9"
+    ],
+    "ax_selector": null,
+    "relative_window_xy": [
+     0.331,
+     0.734
+    ],
+    "visual_anchor_phash": "c31b13c39b1bc333",
+    "duration_ms": 300
+   },
+   {
+    "action": "drag",
+    "label": "Drag the cyan fade handle at the top-right of the ember.mp4 clip leftward into the clip to create a video fade-out",
+    "modifiers": [],
+    "step_id": "s11",
+    "risk_level": "caution",
+    "depends_on": [
+     "s10"
+    ],
+    "ax_selector": null,
+    "relative_window_xy": [
+     0.33046875,
+     0.7388235294117647
+    ],
+    "visual_anchor_phash": "cb1b13c3db3ac183",
+    "to_offset": {
+     "dx": -34.37439999999998,
+     "dy": -0.01599999999996271
+    },
+    "duration_ms": 450,
+    "hold_ms": 80
+   },
+   {
+    "action": "click",
+    "label": "Filters radio button in the left panel",
+    "modifiers": [],
+    "step_id": "s12",
+    "risk_level": "safe",
+    "depends_on": [
+     "s11"
+    ],
+    "ax_selector": {
+     "role": "AXRadioButton",
+     "identifier": "QApplication.MainWindow.QMainWindowTabBar",
+     "title": "Filters",
+     "description": "Filters",
+     "ancestor_roles": [
+      "AXGroup",
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "Playlist",
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.087890625,
+     0.5845588235294118
+    ],
+    "visual_anchor_phash": "fbd281562d7c2554"
+   },
+   {
+    "action": "click",
+    "label": "Duration field in Filters panel",
+    "modifiers": [],
+    "step_id": "s13",
+    "risk_level": "safe",
+    "depends_on": [
+     "s12"
+    ],
+    "ax_selector": {
+     "role": "AXTextField",
+     "ancestor_roles": [
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.1220703125,
+     0.47794117647058826
+    ],
+    "visual_anchor_phash": "d6def429292169b1"
+   },
+   {
+    "action": "type",
+    "label": "Duration field in Filters panel",
+    "modifiers": [],
+    "step_id": "s14",
+    "risk_level": "caution",
+    "depends_on": [
+     "s13"
+    ],
+    "text": "{{text_3}}"
+   },
+   {
+    "action": "hotkey",
+    "label": "Press Return to commit the Duration field value 00:00:01.500",
+    "key": "Return",
+    "modifiers": [],
+    "step_id": "s15",
+    "risk_level": "caution",
+    "depends_on": [
+     "s14"
+    ]
+   },
+   {
+    "action": "click",
+    "label": "Add filter (+) button in Filters panel",
+    "modifiers": [],
+    "step_id": "s16",
+    "risk_level": "safe",
+    "depends_on": [
+     "s15"
+    ],
+    "ax_selector": {
+     "role": "AXButton",
+     "ancestor_roles": [
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 17
+    },
+    "relative_window_xy": [
+     0.021484375,
+     0.4308823529411765
+    ],
+    "visual_anchor_phash": "8f6363d69c946394"
+   },
+   {
+    "action": "click",
+    "label": "search filter text field",
+    "modifiers": [],
+    "step_id": "s17",
+    "risk_level": "safe",
+    "depends_on": [
+     "s16"
+    ],
+    "ax_selector": {
+     "role": "AXTextField",
+     "title": "search",
+     "description": "search",
+     "ancestor_roles": [
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.17236328125,
+     0.2235294117647059
+    ],
+    "visual_anchor_phash": "ab9ea96954615696"
+   },
+   {
+    "action": "type",
+    "label": "Type Text: Simple into the filter search field",
+    "modifiers": [],
+    "step_id": "s18",
+    "risk_level": "caution",
+    "depends_on": [
+     "s17"
+    ],
+    "text": "{{text_4}}"
+   },
+   {
+    "action": "click",
+    "label": "Text: Simple filter row in the Filters search results",
+    "modifiers": [],
+    "step_id": "s19",
+    "risk_level": "safe",
+    "depends_on": [
+     "s18"
+    ],
+    "ax_selector": {
+     "role": "AXStaticText",
+     "ancestor_roles": [
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0,
+     "value": "Text: Simple"
+    },
+    "relative_window_xy": [
+     0.1,
+     0.307
+    ],
+    "visual_anchor_phash": "f1b1a544564e2f93"
+   },
+   {
+    "action": "click",
+    "label": "Preset dropdown in Filters panel",
+    "modifiers": [],
+    "step_id": "s20",
+    "risk_level": "safe",
+    "depends_on": [
+     "s19"
+    ],
+    "ax_selector": {
+     "role": "AXMenuButton",
+     "ancestor_roles": [
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.215,
+     0.47600000000000003
+    ],
+    "visual_anchor_phash": "b6b67669c9494949",
+    "postcondition_ax_contains": "Lower Third"
+   },
+   {
+    "action": "click",
+    "label": "Lower Third preset menu item",
+    "modifiers": [],
+    "step_id": "s21",
+    "risk_level": "safe",
+    "depends_on": [
+     "s20"
+    ],
+    "ax_selector": {
+     "role": "AXMenuItem",
+     "title": "Lower Third",
+     "ancestor_roles": [
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.21728515625,
+     0.3411764705882353
+    ],
+    "visual_anchor_phash": "e31ce3e71ce31c09"
+   },
+   {
+    "action": "click",
+    "label": "Text field in Filters panel showing #timecode#",
+    "modifiers": [],
+    "step_id": "s22",
+    "risk_level": "safe",
+    "depends_on": [
+     "s21"
+    ],
+    "ax_selector": {
+     "role": "AXTextField",
+     "ancestor_roles": [
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.2255859375,
+     0.5220588235294118
+    ],
+    "visual_anchor_phash": "8f609fc07f00f81f"
+   },
+   {
+    "action": "hotkey",
+    "label": "Select all text in the Filters Text field (Cmd+A)",
+    "key": "a",
+    "modifiers": [
+     "cmd"
+    ],
+    "step_id": "s23",
+    "risk_level": "caution",
+    "depends_on": [
+     "s22"
+    ]
+   },
+   {
+    "action": "type",
+    "label": "Text field in Filters panel (selected #timecode#)",
+    "modifiers": [],
+    "step_id": "s24",
+    "risk_level": "caution",
+    "depends_on": [
+     "s23"
+    ],
+    "text": "{{episode}}"
+   },
+   {
+    "action": "click",
+    "label": "Export",
+    "modifiers": [],
+    "step_id": "s25",
+    "risk_level": "safe",
+    "depends_on": [
+     "s24"
+    ],
+    "ax_selector": {
+     "role": "AXButton",
+     "identifier": "QApplication.MainWindow.mainToolBar.QToolButton",
+     "title": "Export",
+     "description": "Export (\u23189)",
+     "ancestor_roles": [
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.6669921875,
+     0.08161764705882353
+    ],
+    "visual_anchor_phash": "8c9cf6f68d0d4872"
+   },
+   {
+    "action": "click",
+    "label": "Default preset in the Presets list",
+    "modifiers": [],
+    "step_id": "s26",
+    "risk_level": "safe",
+    "depends_on": [
+     "s25"
+    ],
+    "ax_selector": null,
+    "relative_window_xy": [
+     0.06,
+     0.29
+    ],
+    "visual_anchor_phash": "8de4e1c4991d2cdd"
+   },
+   {
+    "action": "click",
+    "label": "Export Video/Audio button",
+    "modifiers": [],
+    "step_id": "s27",
+    "risk_level": "safe",
+    "depends_on": [
+     "s26"
+    ],
+    "ax_selector": {
+     "role": "AXButton",
+     "identifier": "QApplication.MainWindow.EncodeDock.dockWidgetContents.encodeButton",
+     "title": "Export Video/Audio",
+     "ancestor_roles": [
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      "\u2026/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.162109375,
+     0.5470588235294118
+    ],
+    "visual_anchor_phash": "aa75478af58a4335"
+   },
+   {
+    "action": "type",
+    "label": "Save As filename field (focused, 'weekly' selected)",
+    "modifiers": [],
+    "step_id": "s28",
+    "risk_level": "caution",
+    "depends_on": [
+     "s27"
+    ],
+    "text": "{{output_name}}"
+   },
+   {
+    "action": "click",
+    "label": "Save button in Export Video/Audio sheet",
+    "modifiers": [],
+    "step_id": "s29",
+    "risk_level": "safe",
+    "depends_on": [
+     "s28"
+    ],
+    "ax_selector": {
+     "role": "AXButton",
+     "identifier": "OKButton",
+     "title": "Save",
+     "ancestor_roles": [
+      "AXSplitGroup",
+      "AXWindow"
+     ],
+     "ancestor_titles": [
+      null,
+      "Export Video/Audio"
+     ],
+     "index": 0
+    },
+    "relative_window_xy": [
+     0.8733333333333333,
+     0.875968992248062
+    ],
+    "visual_anchor_phash": "ce65b19a4e65619a"
+   }
+  ],
+  "stats": {
+   "runs": 3,
+   "heals": 0,
+   "avg_ms": 70338.29743065871,
+   "last_run_ts": 1797269204057
+  },
+  "created_ts": 1797268917260,
+  "updated_ts": 1797268917260
+ },
+ "context": {
+  "defaults": {
+   "text": "00:00:06.000",
+   "text_2": "00:00:00.000",
+   "text_3": "00:00:01.500",
+   "text_4": "Text: Simple",
+   "episode": "EMBER",
+   "output_name": "weekly-ember"
+  }
+ }
+}

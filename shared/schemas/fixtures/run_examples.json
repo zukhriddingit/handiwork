@@ -86,6 +86,7 @@
       "total_latency_ms": 2391.7,
       "heals": 1,
       "healed_automatically": true,
+      "heals_saved": 1,
       "preview_wait_ms": 1,
       "usage_unknown": false
     }
@@ -180,5 +181,59 @@
     "step_count": 3,
     "parameters": [],
     "replaced": false
+  },
+  "effect_changed_result": {
+    "run_id": "run-20261214-9d814a15d1",
+    "arm": "arm_c_compiled_self_heal",
+    "task_id": "weekly",
+    "ok": false,
+    "error": "EFFECT_CHANGED",
+    "skill_id": "weekly",
+    "compiled": false,
+    "steps": [
+      {
+        "step_id": "s13",
+        "action": "click",
+        "x": 126.0,
+        "y": 457.5,
+        "label": "Filters radio button at bottom of the panel area",
+        "source": "compiled",
+        "resolved_by": "ax",
+        "ok": true,
+        "error_code": null,
+        "elapsed_ms": 58.2
+      },
+      {
+        "step_id": "s14",
+        "action": "drag",
+        "x": 380.06,
+        "y": 559.17,
+        "to_x": 335.01,
+        "to_y": 559.17,
+        "duration_ms": 600,
+        "hold_ms": 80,
+        "modifiers": [],
+        "label": "Drag top-right fade handle of iris.mp4 clip on V1 left about 1.5 s to add a video fade out",
+        "source": "healed",
+        "resolved_by": "vlm",
+        "ok": false,
+        "error_code": "EFFECT_CHANGED",
+        "elapsed_ms": 3120.4
+      }
+    ],
+    "telemetry": {
+      "model_used": "claude-opus-5-5",
+      "vlm_calls": 1,
+      "input_tokens": 4120,
+      "output_tokens": 210,
+      "cost_usd": 0.02068,
+      "vlm_latency_ms": 2410.0,
+      "total_latency_ms": 9120.3,
+      "heals": 0,
+      "healed_automatically": false,
+      "heals_saved": 0,
+      "preview_wait_ms": 1,
+      "usage_unknown": false
+    }
   }
 }

@@ -1,10 +1,16 @@
 # Handiwork
 
-**Teach your Mac a task once. Handiwork replays it with no AI calls, and fixes it with one when the app changes.**
+**Teach your Mac a task once. Handiwork can replay it locally without calling a model.**
 
-![Handiwork showing a one-step plan on a web page: the Export button is numbered and outlined, and a bar at the bottom reads "[SPACE] Run 1 step (compiled) | [ESC] Cancel"](docs/img/flight-path-markers-v2.png)
+![Handiwork dragging footage into Shotcut and replaying the edit on a new clip](docs/img/shotcut-replay.gif)
 
-Most computer-use agents look at a screenshot and ask a model what to do before every click, every time. Handiwork pays that cost once. After a task succeeds, whether done by a model or by hand, it saves the steps as a *skill*: each click is bound to the control's accessibility name and role plus a small image fingerprint. Next time it replays the skill locally, in seconds, with no model in the loop. When a button has moved, been renamed, or is hidden behind a dialog, it asks the model about that one step, updates the skill, and carries on.
+[Watch the 30-second Shotcut demo](docs/img/shotcut-demo.mp4) · [Run the same benchmark in a Mac VM](eval-bench/vm/README.md#weekly-shotcut-edit-explicit-vm-task)
+
+In this sped-up recording, Handiwork learns a six-second video edit, then repeats it with new footage and a new title. The first edit took 36 model calls. Both replays passed the export check with zero model calls, including one with the editor window moved.
+
+Handiwork saves a successful demonstration or model run as a *skill* when it can identify the controls and actions. On replay it looks for the same controls using macOS Accessibility, image fingerprints and positions relative to the window. If it loses a target, it can ask a model to repair that step. When it cannot verify the action, it stops.
+
+Handiwork can click, double-click, right-click, hover, drag, type, press shortcuts and scroll. A hover can reveal a hidden handle or row action before the next step. For a drag, the preview shows where the pointer will grab and release. Hold Option to copy or Shift to constrain movement while recording in apps that support those gestures.
 
 Handiwork is also a tool for coding agents. Its plugin lets **Claude Code, Codex or any MCP client** operate the Mac apps that have no API: change a setting, export a file, click through a native dialog.
 
@@ -105,8 +111,9 @@ Handiwork acts with your mouse and keyboard, so its brakes run inside the app on
 - **It shows the plan first.** Numbered targets and a path appear before the pointer moves.
 - **You can always stop it.** Move your mouse more than 18 points, or press Esc, and it stops at once. The check runs inside the app and waits for nothing else.
 - **Only your keyboard approves.** Space counts only when it comes from the keyboard; a Space sent by a script is ignored. No API approves a plan.
-- **Destructive steps wait for Space.** Handiwork labels a step destructive when its control or keys mean delete, send, pay, overwrite or `rm`. Autopilot never runs such a step by itself. The labels come from English words, so treat this as a safety net rather than a guarantee: keep Autopilot off where a wrong click is costly.
+- **Destructive steps wait for Space.** Handiwork labels a step destructive when its control or keys mean delete, send, pay, overwrite or `rm`. Dragging onto Trash, Bin or a delete target also waits for Space. Autopilot never runs such a step by itself. The labels come from English words, so treat this as a safety net rather than a guarantee: keep Autopilot off where a wrong click is costly.
 - **Autopilot is your choice, on your Mac.** It is off until you turn it on, in the menu bar or with `handiwork autopilot on` in your own terminal. A request from an agent or a model can ask for Autopilot but cannot turn it on. (A coding agent that runs shell commands on your Mac could change this setting like any other, so keep your agent asking before it runs commands.)
+- **Fast Replay is optional and off by default.** For a familiar saved skill, turn on **Fast Replay** in the menu bar. With Autopilot enabled, the first preview still lasts 400 ms. After a completed automatic plan in the same app, the next automatic preview lasts 100 ms. The pointer approaches clicks and drags in 48 ms instead of 120 ms. You have less time to intervene. Required Space approvals, drag holds and drag travel stay the same.
 - **Sensitive apps always wait for Space:**
   - Terminal, iTerm2, Warp, Ghostty, kitty, Alacritty and WezTerm;
   - 1Password, Bitwarden, KeePassXC, Passwords and Keychain Access;
@@ -143,8 +150,8 @@ Handiwork acts with your mouse and keyboard, so its brakes run inside the app on
 ```
  Handiwork.app (Swift, menu bar)       handiwork core (Python, local)         your coding agent
  reads the accessibility tree   <-->   plans, compiles and replays    <-->    handiwork MCP server
- captures the front window             skills; repairs a broken step          (Claude Code, Codex,
- draws the plan, posts clicks/keys     with one model call                     any MCP client)
+ captures the front window             skills and optional model repair       (Claude Code, Codex,
+ draws the plan, posts input                                                    any MCP client)
  kill switch, Space gate               remembers per-app habits
             WebSocket, 127.0.0.1                     REST, 127.0.0.1, token
 ```
@@ -154,16 +161,18 @@ Handiwork acts with your mouse and keyboard, so its brakes run inside the app on
   2. the image fingerprint near where the target should be;
   3. its stored position in the window.
 
-  Only when all three fail, or the step's expected result does not appear, does it ask the model. It then saves the fix into the skill.
+  When a target or result changes, Handiwork can ask the model for help. It checks the repair before saving it. A run can require multiple repairs.
 - Every message between the parts is defined once in [`shared/schemas/`](shared/schemas/).
 - [docs/architecture.md](docs/architecture.md) has more.
 
 ## Results
 
-The benchmark in [`eval-bench/`](eval-bench/) runs **31 tasks in 12 apps**: System Settings, Finder, Preview, TextEdit, Notes, Calendar, Automator, Safari, Chrome, VS Code, Cursor and Shotcut, plus five local web apps. Each task runs three ways:
+The reported benchmark in [`eval-bench/`](eval-bench/) covered **31 tasks in 12 apps** including System Settings, Finder, Preview, TextEdit, Notes, Calendar, Automator, Safari, Chrome, VS Code, Cursor and Shotcut, plus five local web apps. Each task runs three ways:
 - **A:** the model sees only a screenshot;
 - **B:** the model sees the accessibility tree and a marked screenshot;
 - **C:** Handiwork: learn once, then replay.
+
+Three newer drag tasks sit outside these results. The local board checks that a card reached Review and the right person was assigned. The two Shotcut tasks check a timeline fade and a weekly edit with different clips, titles and export names. Both run in a disposable macOS VM.
 
 Replays run against changed interfaces: controls moved, renamed, ids renamed, an unexpected popup, a different appearance or data, or all at once.
 
@@ -184,6 +193,7 @@ Of arm C's 78 replays, 59 made **no model call**, and the other 19 were repaired
 - **Deciding what counts as destructive is English-only.** On a Mac or a website in another language, a "Löschen" button is not recognized as delete. Keep Autopilot off there.
 - **Apps with poor accessibility support** are harder: canvases, games, some Electron apps. Handiwork falls back to the image fingerprint and stored position, and repairs with the model more often.
 - **A skill replays what it learned,** so check what it did the first few times. `handiwork skills rm ID` deletes one that learned the wrong thing.
+- **Interrupting a drag is best effort.** Handiwork sends Esc and releases the button at the starting point. An app that applies edits while dragging may keep them. Check the result before continuing.
 - **Model calls cost money.** On the benchmark, Claude Haiku 5.5 cost about a third of a cent per run. A replay that needs no repair is free; `handiwork run --no-repair` makes a replay fail instead of calling the model.
 
 ## Development
@@ -192,6 +202,7 @@ Of arm C's 78 replays, 59 made **no model call**, and the other 19 were repaired
 make test        # every suite: schemas, Swift daemon, core, benchmark, MCP server
 make dev         # run the core and the daemon from the checkout
 make eval-sim    # the benchmark against a simulated Mac and a scripted model
+(cd agent-core && uv run python tools/bench_ipc.py)  # offline message parsing and validation
 ```
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) has the layout and the rules (schemas first, every safety change gets a test).

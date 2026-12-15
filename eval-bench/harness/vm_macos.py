@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import plistlib
 import re
 import shutil
+import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from statistics import median
 
 from PIL import Image, ImageDraw, ImageOps
 
+from harness import fade_reference, weekly
 from harness.macos import MacOS, osa, q
 from harness.paths import inside_tmp
 from harness.tasks import QUITTABLE_APPS, SAVE_FOLDER_APPS, SERVICE_NAME
@@ -86,7 +92,7 @@ def best_offset(export: list[bytes], source: list[bytes], step: int = 5) -> tupl
     best = None
     for k in range(len(source) - len(export) + 1):
         score = sum(
-            sum(abs(a - b) for a, b in zip(e, src[k + i * step], strict=True)) / FRAME_BYTES
+            sum(abs(a - b) for a, b in zip(e, src[k + i * step], strict=True)) / len(e)
             for i, e in enumerate(ex)
         ) / len(ex)
         if best is None or score < best[1]:
@@ -104,57 +110,165 @@ def frame_differences(export: list[bytes], source: list[bytes], offset: int) -> 
 
 def frame_difference(a: bytes, b: bytes) -> float:
     """Normalised difference of two thumbnails: their pictures, whatever their brightness."""
-    return sum(abs(x - y) for x, y in zip(normalised(a), normalised(b), strict=True)) / FRAME_BYTES
+    return sum(abs(x - y) for x, y in zip(normalised(a), normalised(b), strict=True)) / len(a)
 
 
-def fade_out_length(export: list[bytes], source: list[bytes], duration: float) -> dict:
-    """How the export darkens against the source frame by frame (aligned at the start): the fade
-    is the run of frames at the end below 97% of the source's brightness. Measured on Shotcut
-    exports of the test clip: a 2 s Fade Out Video gave 1.97 s, a 2.5 s one 2.43 s."""
-    n = min(len(export), len(source))
-    ratios = [frame_mean(export[i]) / max(1.0, frame_mean(source[i])) for i in range(n)]
-    # Frames past the clip's end (a longer export) are measured against its last frame.
-    tail = [frame_mean(f) / max(1.0, frame_mean(source[-1])) for f in export[n:]] if source else []
-    onset = n
-    while onset > 0 and ratios[onset - 1] < 0.97:
-        onset -= 1
+def slope(values):
+    mid = (len(values) - 1) / 2
+    return sum((i - mid) * v for i, v in enumerate(values)) / max(
+        1, sum((i - mid) ** 2 for i in range(len(values)))
+    )
+
+
+def fade_metrics(ratios, maximum=None):
+    """Measure from the last baseline frame, counting both Shotcut keyframes.
+
+    Estimate the noise floor before the longest allowed fade. Only a
+    sustained departure counts, so an isolated low frame cannot start it.
+    """
+    n = len(ratios)
+    clean = n - math.ceil(maximum * FRAME_RATE - 1e-9) if maximum else n // 3
+    seed = ratios[:max(3, clean)]
+    # Keep the floor below the first step of even the six-second ramp.
+    # The trimmed center also handles alternating quantization noise.
+    trim = int(len(seed) * 0.02)
+    middle = sorted(seed)[trim:len(seed) - trim]
+    center = sum(middle) / len(middle)
+    # With an odd number of alternating samples the median itself can
+    # sit on one rail, giving zero deviation despite visible noise.
+    deviation = median(abs(value - center) for value in seed)
+    noise = min(0.008, max(0.002, 2 * deviation))
+    # Discount a shallow dip on the inclusive first keyframe. Stay below
+    # half the first step of the longest expected ramp (also for 6 s).
+    departure = max(noise, min(0.008, 0.4 * center / max(1, n - clean)))
+    onset = next((i for i in reversed(range(n)) if ratios[i] >= center - departure), 0)
+    prefix = ratios[:onset + 1]
+    ordered = prefix[:max(0, clean)] if maximum else prefix
+    steady = sorted(ordered)
+    trim = int(len(steady) * 0.02)
+    baseline = median(steady) if steady else None
+    gain = baseline or 1
+    spread = steady[-1 - trim] - steady[trim] if steady else None
+    center = sum(ordered) / len(ordered) if ordered else gain
+    rolling = [sum(prefix[i:i + 3]) / 3 for i in range(len(prefix) - 2)]
+
     fade = ratios[onset:]
-    # Shotcut's fade dims almost linearly: frame k of m sat within 0.09 of 1 - (k + 1) / m. A cut
-    # to black, or a step down to half, is far from that line.
-    off_line = max((abs(r - (1 - (k + 1) / len(fade))) for k, r in enumerate(fade)), default=None)
-    # Each frame still shows the source's picture, its brightness aside, while bright enough to
-    # tell (a frame near black has no picture left to compare).
-    shown = [frame_difference(export[i], source[i]) for i in range(n) if ratios[i] > 0.15]
-    last = (tail or ratios)[-1] if (tail or ratios) else None
+    length = len(fade)
+    step = gain / max(1, length - 1)
+    drops = [a - b for a, b in zip(fade, fade[1:], strict=False)]
+    # Three intervals smooth the quantized toe. Even windows starting
+    # at 3% retain >= 0.32 mean steps per interval in the 24 melt curves.
+    sustained = [
+        (value - fade[i + 3]) / 3 for i, value in enumerate(fade[:-3]) if value > 0.03 * gain
+    ]
+    # The last few lit frames can slow below 0.20 steps per interval
+    # (ember 45 title). Still require progress right up to near-black.
+    toe = [
+        (value - fade[min(i + 3, length - 1)]) / min(3, length - 1 - i)
+        for i, value in enumerate(fade[:-1]) if 0.012 * gain < value <= 0.03 * gain
+    ]
+    terminal = [drop for value, drop in zip(fade[1:], drops, strict=True) if value <= 0.15 * gain]
+    # One gray level on the dimmest weekly end frame (1/86.9).
+    # Count all near-black samples so a noisy last frame cannot reset
+    # the count. Keep the separate literal-black test for abrupt entry.
+    near_black = sum(value <= 0.012 * gain for value in fade)
+    last_visible = next((i for i in reversed(range(length)) if fade[i] > 0.0005), 0)
     return {
-        "seconds": round((n - onset) * duration / max(1, n), 3),
-        "last_ratio": None if last is None else round(last, 3),
-        "brightest_after_end": round(max(tail), 3) if tail else None,
-        "lowest_before_fade": round(min(ratios[:onset]), 3) if onset else None,
-        "midpoint_ratio": round(fade[len(fade) // 2], 3) if fade else None,
-        "largest_rise": round(max((b - a for a, b in zip(fade, fade[1:], strict=False)), default=0.0), 3),
-        "off_line": None if off_line is None else round(off_line, 3),
-        "worst_frame": round(max(shown), 3) if shown else None,
+        "version": 4,
+        "onset": onset,
+        "frames": length,
+        "seconds": length / FRAME_RATE,
+        "baseline": baseline,
+        "noise": noise,
+        "steady_spread": spread,
+        "drift": abs(slope(ordered)) * len(ordered) if len(steady) >= 3 else None,
+        "prefix_error": max(abs(r - center) for r in prefix),
+        "prefix_rolling_error": max((abs(r - center) for r in rolling), default=None),
+        "last_ratio": ratios[-1],
+        "midpoint_ratio": fade[length // 2] / gain,
+        "largest_rise": max(0, -min(drops, default=0)),
+        "min_drop": min(sustained, default=None),
+        "peak_step_multiple": max(drops, default=0) / step,
+        "near_black_frames": near_black,
+        "toe_drop": min(toe, default=step),
+        "terminal_step_multiple": max(terminal, default=0) / step,
+        "black_frames": length - last_visible - 1,
+        "black_entry_steps": fade[last_visible] / step,
+        "before_entry_steps": fade[max(0, last_visible - 1)] / step,
     }
 
 
-def fade_out_ok(measured: dict, seconds: float, tolerance: float = 0.2) -> bool:
-    """The fade lasts the asked time, darkens steadily (close to a straight line) to near black,
-    and every frame still shows the clip's picture; the frames before it are unchanged."""
+def fade_out_length(export, reference, duration, *, maximum=None):
+    """Compare brightness and picture content with the unedited render."""
+    n = len(export)
+    if min(n, len(reference)) < 4 or not all(map(sum, reference[:n])) or not all(export):
+        return {}
+    ratios = [frame_mean(a) / frame_mean(b) for a, b in zip(export, reference, strict=False)]
+    tail = [frame_mean(a) / frame_mean(reference[-1]) for a in export[len(reference):]]
+    shown = [frame_difference(a, b) for a, b, r in zip(export, reference, ratios, strict=False) if r > 0.15]
+    return fade_metrics(ratios + tail, maximum) | {
+        "end_mean": frame_mean(reference[min(n, len(reference)) - 1]),
+        "duration_ok": abs(n - duration * FRAME_RATE) <= 2,
+        "brightest_after_end": max(tail, default=None),
+        "worst_frame": max(shown, default=None),
+    }
+
+
+def fade_out_ok(measured, seconds, tolerance=0.2):
+    m = measured
+    required = (
+        "frames", "baseline", "steady_spread", "drift", "prefix_error", "prefix_rolling_error",
+        "last_ratio", "midpoint_ratio", "largest_rise", "noise", "min_drop", "peak_step_multiple",
+        "black_frames", "black_entry_steps", "near_black_frames", "terminal_step_multiple", "worst_frame",
+        "toe_drop", "end_mean",
+    )
+    if (
+        not m.get("duration_ok")
+        or m.get("version") != 4
+        or any(m.get(k) is None for k in required)
+        or "brightest_after_end" not in m
+    ):
+        return False
+    eps = 1e-9
+    low = math.ceil((seconds - tolerance) * FRAME_RATE - 1e-8)
+    high = math.floor((seconds + tolerance) * FRAME_RATE + 1e-8)
+    step = m["baseline"] / max(1, m["frames"] - 1)
+    # Half a gray level can erase an entire interval on a dim render.
+    # Only a linear ramp may enter black a step early. A curved toe
+    # must still slow down, even when its individual drops quantize.
+    dim = 0 < m["end_mean"] * step <= 0.5
+    dim_linear = dim and m["midpoint_ratio"] >= 0.44
+    terminal_limit = 1.95 if dim_linear else 1.75 if dim else 1.55
     return (
-        abs(measured["seconds"] - seconds) <= tolerance
-        and measured["last_ratio"] is not None
-        and measured["last_ratio"] <= 0.1
-        and (measured["brightest_after_end"] is None or measured["brightest_after_end"] <= 0.1)
-        and measured["lowest_before_fade"] is not None
-        and measured["lowest_before_fade"] >= 0.95
-        and measured["midpoint_ratio"] is not None
-        and 0.25 <= measured["midpoint_ratio"] <= 0.75
-        and measured["largest_rise"] <= 0.05
-        and measured["off_line"] is not None
-        and measured["off_line"] <= 0.2
-        and measured["worst_frame"] is not None
-        and measured["worst_frame"] <= FRAME_MATCH_LIMIT
+        low <= m["frames"] <= high
+        and abs(m["baseline"] - 1) <= 0.01 + eps
+        and m["steady_spread"] <= 0.015 + eps and m["drift"] <= 0.006 + eps
+        and m["prefix_error"] <= 0.020 + eps and m["prefix_rolling_error"] <= 0.010 + eps
+        and 0.34 - eps <= m["midpoint_ratio"] <= 0.59 + eps
+        and m["largest_rise"] <= max(0.005, 2 * m["noise"]) + eps
+        and m["min_drop"] > max(m["noise"] / 3, 0.20 * step)
+        and m["peak_step_multiple"] <= 2.5 + eps
+        and m["last_ratio"] <= 0.022 + eps and (m["brightest_after_end"] or 0) <= 0.04 + eps
+        # A long flat black tail is an early finish. A short one is
+        # plausible only when the approach to black has slowed down. Darker
+        # clips reach black sooner in Shotcut's toe: 24 melt renders of the
+        # three weekly clips (handiwork-launch/drag/calib-r15) end in 2 to 8
+        # black frames, at most 10.3% of the fade, entering black at 0.06 to
+        # 0.31 of a mean step.
+        and m["near_black_frames"] <= max(2, math.ceil(0.15 * m["frames"]))
+        and m["toe_drop"] > max(m["noise"] / 4, 0.10 * step)
+        and m["terminal_step_multiple"] <= terminal_limit + eps
+        and (
+            not m["black_frames"] or m["black_entry_steps"] <= 0.5
+            or (m["black_frames"] == 1 and m["black_entry_steps"] <= 1.55 + eps)
+            # Quantization can erase the penultimate frame. A true linear
+            # ramp still has at least two steps left three frames from zero.
+            or (
+                dim_linear and m["black_frames"] == 2 and m["black_entry_steps"] <= 1.35
+                and m.get("before_entry_steps", 0) >= 2 - eps
+            )
+        )
+        and m["worst_frame"] <= FRAME_MATCH_LIMIT + eps
     )
 
 
@@ -380,12 +494,14 @@ class GuestMacOS(MacOS):
     services_dir = Path.home() / "Library" / "Services"
     # Shotcut's data folder; its autosave subfolder is cleared before each launch.
     shotcut_support = Path.home() / "Library" / "Application Support" / "Meltytech" / "Shotcut"
+    crash_reporter_dir = Path.home() / "Library" / "Application Support" / "CrashReporter"
     # Seconds a video check gives Shotcut to start the export it was just asked for, and at most
     # to finish it (a 10 s clip took about 3 s).
     export_start_s = 3.0
     export_finish_s = 90.0
     # Seconds to wait for Shotcut's window after each launch (a second launch if the first shows none).
     shotcut_window_waits = (30.0, 60.0)
+    shotcut_clip_wait_s = 120.0
 
     def open_vscode(self, path):
         # `open -a` waits on macOS's prompt for a downloaded app opened the first time; the
@@ -677,11 +793,13 @@ end repeat""",
             if "not found" not in str(exc):
                 raise
 
-    def _reset_shotcut_settings(self, ctx, export_folder) -> None:
+    def _reset_shotcut_settings(self, ctx, export_folder, *, layout=None) -> None:
         # Keep the clone's own settings, as they were before the first change, for undo.
         if "shotcut_settings" not in ctx:
             ctx["shotcut_settings"] = self.run(["defaults", "export", SHOTCUT_DOMAIN, "-"])
         self._clear_domain(SHOTCUT_DOMAIN)
+        if layout is not None:
+            self.run(["defaults", "import", SHOTCUT_DOMAIN, str(layout)])
         for key, kind, value in shotcut_settings(export_folder):
             self.run(["defaults", "write", SHOTCUT_DOMAIN, key, kind, value])
         # Auto-saved projects make the next launch ask "Auto-saved files exist. Do you want to
@@ -697,9 +815,40 @@ end repeat""",
         elif autosave.exists():
             autosave.rename(kept)
         ctx.setdefault("shotcut_autosave", "kept" if kept.exists() else "none")
+        self._clear_shotcut_crash_history(ctx)
+
+    def _clear_shotcut_crash_history(self, ctx) -> None:
+        # macOS can block launch on "Reopen windows?" even with saved state disabled.
+        # Keep the clone's plists once, including backups from an interrupted earlier setup.
+        folder = self.crash_reporter_dir
+        files = [p for p in folder.glob("Shotcut_?*.plist") if p.is_file()]
+        if "shotcut_crash_history" not in ctx:
+            names = {p.name for p in files}
+            names.update(p.stem for p in folder.glob("Shotcut_?*.plist.handiwork-kept") if p.is_file())
+            ctx["shotcut_crash_history"] = sorted(names)
+        for path in files:
+            kept = path.with_name(path.name + ".handiwork-kept")
+            if path.name in ctx["shotcut_crash_history"] and not kept.exists():
+                path.rename(kept)
+            else:
+                path.unlink()  # written by a previous launch in this run
+
+    def _restore_shotcut_crash_history(self, ctx) -> None:
+        names = ctx.get("shotcut_crash_history")
+        if names is None:
+            return
+        folder = self.crash_reporter_dir
+        for path in folder.glob("Shotcut_?*.plist"):
+            if path.is_file() and path.name not in names:
+                path.unlink()
+        for name in names:
+            kept = folder / (name + ".handiwork-kept")
+            if kept.is_file():
+                kept.replace(folder / name)
+        ctx.pop("shotcut_crash_history")
 
     def _restore_shotcut_settings(self, ctx) -> None:
-        """Undo: Shotcut's settings and autosave folder as they were before the setup."""
+        """Restore Shotcut's settings, autosaves and crash history from before setup."""
         saved = ctx.get("shotcut_settings")
         if saved is None:
             return  # the setup stopped before it changed anything
@@ -719,12 +868,39 @@ end repeat""",
         if state == "kept" and kept.exists():
             kept.rename(autosave)
         ctx.pop("shotcut_autosave", None)  # done: a failure above leaves it for a retry
+        self._restore_shotcut_crash_history(ctx)
 
-    def _open_in_shotcut(self, clip: Path, export_folder: Path, ctx) -> None:
+    def _shotcut_log(self):
+        try:
+            with (self.shotcut_support / "shotcut-log.txt").open("rb") as log:
+                return os.fstat(log.fileno()).st_ino, log.read()
+        except FileNotFoundError:
+            return None, b""
+
+    def _wait_for_shotcut_clip(self, clip, previous):
+        # The same path is opened on each replay. Ignore the old log on append,
+        # and read from the beginning if this launch rotated or truncated it.
+        opened = f'<MainWindow::open> "{clip}"'.encode()
+        deadline = time.monotonic() + self.shotcut_clip_wait_s
+        old_inode, old_text = previous
+        last_text = old_text
+        while True:
+            inode, text = self._shotcut_log()
+            if inode != old_inode or not text.startswith(last_text):
+                # Once replaced, even an identical prefix belongs to this launch.
+                old_text = b""
+            last_text = text
+            if opened in text[len(old_text):]:
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Shotcut did not open {clip} within {self.shotcut_clip_wait_s:g} s")
+            time.sleep(0.25)
+
+    def _open_in_shotcut(self, clip: Path, export_folder: Path, ctx, *, layout=None) -> None:
         if not clip.is_file():
             raise RuntimeError(f"no clip at {clip}")
         self._quit_shotcut()
-        self._reset_shotcut_settings(ctx, export_folder)
+        self._reset_shotcut_settings(ctx, export_folder, layout=layout)
         # SDL's dummy audio driver. Shotcut plays sound through SDL, and opening SDL's CoreAudio
         # driver raised "Shotcut would like to access the Microphone" on this macOS, with or
         # without an audio track (probes 3 and 4). The prompt is never answered; with the dummy
@@ -733,8 +909,11 @@ end repeat""",
         # shotcut-abc-4: after a run that left Shotcut's Open dialog up was force-quit, the next
         # launch showed no window within 30 s and the runner skipped the task. One relaunch, with
         # a longer wait; a second failure names the processes it found.
-        for wait_s in self.shotcut_window_waits:
+        for attempt, wait_s in enumerate(self.shotcut_window_waits):
+            if attempt:
+                self._clear_shotcut_crash_history(ctx)  # the windowless launch may have crashed
             launch = ["open", "--env", "SDL_AUDIODRIVER=dummy", "-a", "Shotcut", "--args", str(clip)]
+            previous = self._shotcut_log()
             self.open_retrying(launch)
             deadline = time.monotonic() + wait_s
             while time.monotonic() < deadline and not self._shotcut_window_pid():
@@ -746,10 +925,13 @@ end repeat""",
             self._quit_shotcut()
         else:
             tries = len(self.shotcut_window_waits)
-            raise RuntimeError(f"Shotcut opened no window after {tries} launches ({seen})")
+            raise RuntimeError(f"Shotcut opened no window after {tries} launches for {clip} ({seen})")
+        self._wait_for_shotcut_clip(clip, previous)
         # Shotcut plays a clip it opens at launch and stops on the last frame. Start the run once
         # it has stopped, so every run, and every replay's screenshot, starts on the same picture.
-        time.sleep((self._video_duration(clip) or 0) + 2.5)
+        # A source-only project opens with an empty timeline, without clip playback.
+        playback = 0 if clip.suffix == ".mlt" else self._video_duration(clip)
+        time.sleep((playback or 0) + 2.5)
 
     def _video_duration(self, path) -> float | None:
         """The duration of the file's video stream, or None when it has none: an audio-only file
@@ -807,6 +989,8 @@ end repeat""",
         return False, round(time.monotonic() - start, 2)
 
     def do_step(self, kind, arg, ctx):
+        if kind in ("reset_tmp_dir", "remove_tmp_dir") and arg == weekly.ROOT:
+            weekly.fixture_path(arg)
         scratch = kind == "close_window_named" and arg["process"] in SCRATCH_APPS
         if scratch and self.app_running(arg["process"]):
             # An agent can leave more than the task's window: Preview's File > Duplicate opens
@@ -908,6 +1092,8 @@ end repeat""",
                 self._quit_shotcut()
             else:
                 self._quit_discarding(arg)
+        elif kind == "weekly_playlist":
+            weekly.prepare(self, arg, ctx)
         elif kind == "make_video_fixture":
             path = inside_tmp(arg["path"])
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1012,6 +1198,8 @@ end repeat""",
                 "workflow": found,
                 "settled_after_s": round(time.monotonic() - start, 2),
             }
+        if kind == "weekly_video":
+            return weekly.check_export(self, c)
         if kind == "video_file":
             # Shotcut exports in the background: the Save button only queues the job.
             path = inside_tmp(c["path"])
@@ -1023,7 +1211,7 @@ end repeat""",
             evidence["duration_s"] = duration
             span = c["duration"]
             ok = duration is not None and float(span["min"]) <= duration <= float(span["max"])
-            if ok and (c.get("from_start") or c.get("fade_out")):
+            if (ok and c.get("from_start")) or (duration is not None and c.get("fade_out")):
                 source_path = inside_tmp(c["source"])
                 drawn = self.__dict__.get("fixture_digests", {}).get(str(source_path))
                 evidence["source_unchanged"] = drawn is not None and file_digest(source_path) == drawn
@@ -1040,12 +1228,31 @@ end repeat""",
                     evidence.update(start_offset_frames=offset, start_match=score)
                     evidence["worst_frame"] = None if worst is None else round(worst, 3)
                     matched = worst is not None and worst <= FRAME_MATCH_LIMIT
-                    ok = offset is not None and offset <= 1 and matched
-                if ok and c.get("fade_out"):
+                    ok = ok and offset is not None and offset <= 1 and matched
+                if c.get("fade_out"):
                     fade = c["fade_out"]
-                    measured = fade_out_length(export, source, duration)
+                    try:
+                        reference = fade_reference.verified(
+                            source_path, SHOTCUT_BIN, self._gray_frames, source
+                        )
+                    except (
+                        ET.ParseError, ValueError, OSError, KeyError, RuntimeError, subprocess.SubprocessError
+                    ) as exc:
+                        evidence["reference_error"] = type(exc).__name__
+                        reference = []
+                    evidence["_title_pixels"] = weekly.VideoSamples(None, export, source, reference)
+                    maximum = float(fade["seconds"]) + float(fade.get("tolerance", 0.2))
+                    # The fade tasks use the full source. Compare the bright
+                    # prefix so a trailing black frame cannot hide a late start.
+                    count = max(1, len(export) - math.ceil(maximum * FRAME_RATE))
+                    start, score = best_offset(export[:count], source)
+                    evidence.update(start_offset_frames=start, start_match=score)
+                    ok = ok and start is not None and start <= 1
+                    measured = fade_out_length(export, reference[start:], duration, maximum=maximum)
                     evidence["fade_out"] = measured
-                    ok = fade_out_ok(measured, float(fade["seconds"]), float(fade.get("tolerance", 0.2)))
+                    ok = ok and fade_out_ok(
+                        measured, float(fade["seconds"]), float(fade.get("tolerance", 0.2))
+                    )
             return ok, evidence
         if kind == "image_size":
             path = inside_tmp(c["path"])

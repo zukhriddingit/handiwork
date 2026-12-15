@@ -67,9 +67,25 @@ def check_fixtures() -> list[str]:
 
     out += problems(validator("skill.schema.json"), json.loads((fx / "skill_example.json").read_text()), "skill_example")
 
+    for action in ("drag", "hover"):
+        examples = json.loads((fx / f"{action}_examples.json").read_text())
+        out += problems(validator("skill.schema.json"), examples["skill"], f"{action}_skill")
+        out += problems(validator("run.schema.json#/$defs/run_step"), examples["run_step"], f"{action}_step")
+    drag = json.loads((fx / "drag_examples.json").read_text())
+    out += problems(validator("ipc.schema.json#/$defs/execution_result"), drag["refused_release"]["payload"],
+                    "refused_release")
+    for key, ref in (("invalid_steps", "skill.schema.json#/$defs/step"),
+                     ("invalid_execute", "ipc.schema.json#/$defs/execute_step")):
+        check = validator(ref)
+        for i, example in enumerate(drag[key]):
+            if check.is_valid(example):
+                out.append(f"{key}[{i}] unexpectedly passed validation")
     runs = json.loads((fx / "run_examples.json").read_text())
     out += problems(validator("run.schema.json#/$defs/run_request"), runs["run_request"], "run_request")
     out += problems(validator("run.schema.json#/$defs/run_result"), runs["run_result"], "run_result")
+    out += problems(
+        validator("run.schema.json#/$defs/run_result"), runs["effect_changed_result"], "effect_changed_result"
+    )
     out += problems(validator("run.schema.json#/$defs/eval_row"), runs["eval_row"], "eval_row")
     out += problems(validator("run.schema.json#/$defs/health"), runs["health"], "health")
     for name in ("run_progress", "conflict", "abort_response", "record_request", "record_started", "recorded_skill"):

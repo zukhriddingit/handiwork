@@ -35,7 +35,7 @@ final class PassiveEventTap {
     @discardableResult
     func start() -> Bool {
         guard context.port == nil else { return true }
-        let types: [CGEventType] = [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel, .flagsChanged]
+        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .keyDown, .scrollWheel, .flagsChanged]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
         let refcon = Unmanaged.passUnretained(context).toOpaque()
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
@@ -63,6 +63,8 @@ final class PassiveEventTap {
         let kind: TapEvent.Kind
         switch type {
         case .leftMouseDown: kind = .leftDown
+        case .leftMouseUp: kind = .leftUp
+        case .leftMouseDragged: kind = .leftDragged
         case .rightMouseDown: kind = .rightDown
         case .keyDown: kind = .keyDown
         case .scrollWheel: kind = .scroll

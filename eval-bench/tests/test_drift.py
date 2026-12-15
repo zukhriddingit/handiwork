@@ -71,7 +71,15 @@ def test_targets_reachable_after_drift(name, drift):
         node = mock_match(nodes, scripted["target"])
         assert node is not None, f"{name}/{drift}: mock cannot find {step['target']}"
         vx, vy = screen.to_viewport(*center(node["frame"]))
-        assert model.click_at(vx, vy) == step["target"]
+        if step["action"] == "drag":
+            drop = mock_match(nodes, scripted["to_target"])
+            assert drop
+            end = screen.to_viewport(*center(drop["frame"]))
+            source, destination = model.hit_test(vx, vy), model.hit_test(*end)
+            assert not model.drag(destination, source)
+            assert model.drag(source, destination)
+        else:
+            assert model.click_at(vx, vy) == step["target"]
     for _ in range(2):  # a popup triggered by the last click must not matter for the end state
         if model.popup_shown():
             model.click_key(model.popup["buttons"][0]["key"])

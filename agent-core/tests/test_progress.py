@@ -43,6 +43,7 @@ def test_compiled_export_has_single_save(observation):
             dict(action="click", label=label),
             observation,
             Target(10, 20, node),
+            after=observation,
             before_hash=before,
             post_hash=after,
         )

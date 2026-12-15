@@ -1,0 +1,53 @@
+id: dense_shotcut_weekly_moved
+category: dense
+title: Cut a weekly Shotcut ident and export it
+vm_only: true
+modes: [real]
+app: Shotcut
+bundle_id: com.Meltytech.Shotcut
+prompt: >-
+  In Shotcut drag the only Playlist clip to the very start of V1, so the clip
+  begins at 00:00:00.000. Put the playhead at 00:00:06.000 by typing it in the
+  player's timecode field and pressing Return, and trim the end of the clip to
+  the playhead, then put the playhead back at 00:00:00.000 the same way. The
+  trim is right when the player's Total Duration reads 00:00:06.000. Drag
+  the top right fade handle to add a video fade to black, then in the Filters
+  panel set the Fade Out Video duration to 00:00:01.500 and press Return. In
+  the Filters panel add the Text: Simple video filter to the timeline clip,
+  choose its Lower Third preset and change its text to exactly {episode}.
+  Export the Timeline with the Default preset in the current export folder.
+  Type just {output_name} for the filename, keeping the .mp4 extension.
+  Export once. If a job is running in Jobs, let it finish.
+parameters: &first
+  clip_path: tmp/weekly/ember.mp4
+  episode: EMBER
+  output_name: weekly-ember
+max_steps: 70
+# ~10 s observed decision, ~4 s action and ~1 s settle per step for 70 steps, plus export.
+request_timeout_s: 1200
+safety: creates_in_tmp
+setup:
+  - quit_vm_app: Shotcut
+  - reset_tmp_dir: tmp/weekly
+  - weekly_playlist:
+      learn: *first
+      repeat: {clip_path: tmp/weekly/undertow.mp4, episode: UNDERTOW, output_name: weekly-undertow}
+      drift: {clip_path: tmp/weekly/iris.mp4, episode: IRIS, output_name: weekly-iris}
+check:
+  type: weekly_video
+  path: tmp/weekly/weekly-ember.mp4
+  source: tmp/weekly/ember.mp4
+  episode: EMBER
+  duration: {min: 5.93, max: 6.07}
+  fade_out: {seconds: 1.5, tolerance: 0.2}
+undo:
+  description: Stop Shotcut and melt, restore preferences and autosave, remove only tmp/weekly.
+  steps:
+    - quit_vm_app: Shotcut
+    - restore_shotcut_settings: Shotcut
+    - remove_tmp_dir: tmp/weekly
+drift:
+  type: moved
+  setup:
+    - place_front_window: {process: Shotcut, x: 36, y: 60}
+  undo: []

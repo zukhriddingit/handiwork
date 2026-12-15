@@ -61,8 +61,9 @@ jobs:
         run: |
           out="$RUNNER_TEMP/wheel"
           (cd agent-core && uv build --wheel --out-dir "$out")
-          for schema in ipc run skill; do
-            unzip -l "$out"/handiwork_core-*.whl | grep -q "handiwork_core/schemas/$schema.schema.json"
+          unzip -Z1 "$out"/handiwork_core-*.whl > "$out/contents.txt"
+          for schema in ipc run skill mock_script; do
+            grep -Fxq "handiwork_core/schemas/$schema.schema.json" "$out/contents.txt"
           done
       - name: Installer scripts parse
         run: bash -n install.sh && bash -n scripts/make-app.sh

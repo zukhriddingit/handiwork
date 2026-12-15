@@ -11,10 +11,10 @@ A second, narrower question that prior work has not measured: **which selector s
 3. `arm_c_compiled_self_heal`: First run compiles deterministic skill from Arm B; subsequent runs execute via AX/anchor selectors (0 tokens) with automatic VLM self-healing on UI drift.
 
 ## Benchmark Suite (`/eval-bench/tasks/`)
-15 reproducible desktop tasks across 3 categories (5 each), one YAML file per task:
+16 host tasks across 3 categories, plus VM-only tasks, one YAML file per task:
 - **Structured Native Apps** (Finder, Preview, System Settings, Notes, Calendar).
 - **Dense Creative/Dev UIs** (VS Code, Cursor, Chrome DevTools, Figma web / local canvas).
-- **UI-Drift Stress Suite**: 5 controlled mock web apps in `/eval-bench/drift_sandboxes/` where button positions, labels, and modal popups programmatically mutate between Run 1 (compile) and Run 2 (replay) to measure **Self-Healing Recovery Rate** reproducibly.
+- **UI-Drift Stress Suite**: 6 controlled mock web apps in `/eval-bench/drift_sandboxes/` where button positions, labels, and modal popups programmatically mutate between Run 1 (compile) and Run 2 (replay) to measure **Self-Healing Recovery Rate** reproducibly.
 
 Safety rule for native and dense tasks: a task may only read, navigate, or create things inside `eval-bench/tmp/`. It must not change system settings, delete or modify the user's files, notes or calendar, or send anything. Every task states how to undo itself.
 
@@ -22,7 +22,7 @@ Safety rule for native and dense tasks: a task may only read, navigate, or creat
 One JSON object per line, shaped by `eval_row` in `shared/schemas/run.schema.json`:
 - `task_id`, `arm`, `run_index` (1 = cold, 2 = repeat, 3 = drifted UI)
 - `success` (bool verified by deterministic postcondition check)
-- `click_error_px` (Euclidean distance to ground-truth target center)
+- `click_error_px` (mean distance to ground-truth centers, including both endpoints of a drag) and `drag_count`
 - `total_latency_ms`, `vlm_calls`, `input_tokens`, `output_tokens`, `estimated_cost_usd`
 - `healed_automatically` (bool)
 - plus `drift_type`, `selector_signals`, `trial`, `model`, `mode`
@@ -40,7 +40,7 @@ Charts must be readable on a projector: large fonts, one message per chart, dire
 `shared/schemas/run.schema.json` defines `POST /api/run` and the result row; `shared/schemas/ipc.schema.json` defines the daemon protocol. Examples are in `shared/schemas/fixtures/`. Do not edit anything under `shared/`; if a field is missing, write it in `eval-bench/SCHEMA_REQUESTS.md` and mention it in your report.
 
 ### Drift sandboxes (`drift_sandboxes/`)
-- Five self-contained HTML/JS apps (no CDN, no build step) mimicking realistic workflows: settings panel, data table exporter, modal form, toolbar editor, multi-step wizard. Each needs a task of 3 to 5 steps with at least one text field.
+- Six self-contained HTML/JS apps (no CDN, no build step) mimicking realistic workflows: settings panel, data table exporter, modal form, toolbar editor, multi-step wizard and a card review board. Each needs a task of 3 to 5 steps with at least one text field.
 - Served by `drift_sandboxes/server.py` on `127.0.0.1:18431`.
 - Query parameters: `?drift=none|moved|renamed|renamed_id|popup|combined` (`drift=1` is an alias for `combined`) and `&run=<id>`.
   - `moved`: target controls change position (reorder, different panel side), labels unchanged.
@@ -56,7 +56,7 @@ Charts must be readable on a projector: large fonts, one message per chart, dire
 ### Simulated daemon (`sim/`)
 A Python WebSocket client that speaks the daemon side of `ipc.schema.json` against a model of the sandbox apps, so the whole pipeline can run with no macOS permissions, no browser and no model key:
 - Builds an `ax_tree_json` and a synthetic window image (drawn with Pillow: rectangles and labels) from a sandbox's `spec.json` and drift setting.
-- Answers `observe_request`, auto-confirms `flight_path_preview` when `auto_confirm` is true, and applies `execute_step` to the model (a click inside an element's box activates it; typing fills the focused field), then acknowledges with `execution_result`.
+- Answers `observe_request`, auto-confirms `flight_path_preview` when `auto_confirm` is true, and applies `execute_step` to the model (a click activates an element, a drag requires a matching source and drop zone, and typing fills the focused field), then acknowledges with `execution_result`.
 - Reaching the expected final state marks success, through the same `/state` path the real pages use.
 - Supports all drift types, so healing can be exercised end to end.
 

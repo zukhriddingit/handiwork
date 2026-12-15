@@ -1,0 +1,33 @@
+[
+  [
+    {"idx": 62, "role": "AXIncrementor", "value": "0", "description": "Current position", "parent": 0, "frame": {"h": 27, "w": 117, "x": 407, "y": 380}},
+    {"idx": 63, "role": "AXTextField", "value": "00:00:00.000", "parent": 62, "frame": {"h": 21, "w": 97, "x": 410, "y": 383}},
+    {"idx": 65, "role": "AXStaticText", "value": "00:00:08.000", "description": "Total Duration", "parent": 0, "frame": {"h": 27, "w": 88, "x": 542, "y": 380}},
+    {"idx": 111, "role": "AXStaticText", "value": "00:00:00", "parent": 0, "frame": {"h": 16, "w": 56, "x": 168, "y": 508}},
+    {"idx": 112, "role": "AXStaticText", "value": "00:00:04", "parent": 0, "frame": {"h": 16, "w": 56, "x": 294, "y": 508}}
+  ],
+  [
+    {"idx": 62, "role": "AXIncrementor", "value": "0", "description": "Current position", "parent": 0, "frame": {"h": 27, "w": 117, "x": 407, "y": 380}},
+    {"idx": 63, "role": "AXTextField", "value": "00:00:00.000", "parent": 62, "frame": {"h": 21, "w": 97, "x": 410, "y": 383}},
+    {"idx": 65, "role": "AXStaticText", "value": "00:00:06.700", "description": "Total Duration", "parent": 0, "frame": {"h": 27, "w": 88, "x": 542, "y": 380}},
+    {"idx": 111, "role": "AXStaticText", "value": "00:00:00", "parent": 0, "frame": {"h": 16, "w": 56, "x": 168, "y": 508}},
+    {"idx": 112, "role": "AXStaticText", "value": "00:00:04", "parent": 0, "frame": {"h": 16, "w": 56, "x": 294, "y": 508}},
+    {"idx": 113, "role": "AXStaticText", "value": "ember.mp4<br>00:00:06.700", "parent": 0, "frame": {"h": 32, "w": 83, "x": 379, "y": 558}}
+  ],
+  [
+    {"idx": 91, "role": "AXStaticText", "value": "00:00:00", "parent": 0, "frame": {"h": 16, "w": 56, "x": 168, "y": 508}},
+    {"idx": 92, "role": "AXStaticText", "value": "00:00:04", "parent": 0, "frame": {"h": 16, "w": 56, "x": 294, "y": 508}},
+    {"idx": 93, "role": "AXStaticText", "value": "ember.mp4<br>00:00:06.700", "parent": 0, "frame": {"h": 32, "w": 83, "x": 379, "y": 558}},
+    {"idx": 96, "role": "AXIncrementor", "value": "180", "description": "Current position", "parent": 0, "frame": {"h": 27, "w": 117, "x": 407, "y": 380}},
+    {"idx": 97, "role": "AXTextField", "value": "00:00:06.000", "parent": 96, "frame": {"h": 21, "w": 97, "x": 410, "y": 383}},
+    {"idx": 99, "role": "AXStaticText", "value": "00:00:06.700", "description": "Total Duration", "parent": 0, "frame": {"h": 27, "w": 88, "x": 542, "y": 380}}
+  ],
+  [
+    {"idx": 91, "role": "AXStaticText", "value": "00:00:00", "parent": 0, "frame": {"h": 16, "w": 56, "x": 168, "y": 508}},
+    {"idx": 92, "role": "AXStaticText", "value": "00:00:04", "parent": 0, "frame": {"h": 16, "w": 56, "x": 294, "y": 508}},
+    {"idx": 93, "role": "AXStaticText", "value": "ember.mp4<br>00:00:06.000", "parent": 0, "frame": {"h": 32, "w": 84, "x": 360, "y": 558}},
+    {"idx": 96, "role": "AXIncrementor", "value": "180", "description": "Current position", "parent": 0, "frame": {"h": 27, "w": 117, "x": 407, "y": 380}},
+    {"idx": 97, "role": "AXTextField", "value": "00:00:06.000", "parent": 96, "frame": {"h": 21, "w": 97, "x": 410, "y": 383}},
+    {"idx": 99, "role": "AXStaticText", "value": "00:00:06.000", "description": "Total Duration", "parent": 0, "frame": {"h": 27, "w": 88, "x": 542, "y": 380}}
+  ]
+]

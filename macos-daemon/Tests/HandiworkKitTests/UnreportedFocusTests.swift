@@ -143,7 +143,8 @@ import Testing
         #expect(!UnreportedFieldFocus.keepsCaret(key: "a", modifiers: [.cmd, .shift]))
     }
 
-    enum Between { case nothing, selectAll, tab, clickOnButton, fieldGone, scroll, abortedPlan, physicalKey, rejectedPreview, taskEnded }
+    enum Between { case nothing, selectAll, tab, clickOnButton, fieldGone, scroll, abortedPlan, physicalKey, rejectedPreview, taskEnded,
+                   refusedDrag, failedHover }
 
     /// The hybrid loop: a click on the field, a new look at the screen, then the type step. Every
     /// step before the type step must do what it should (else the test fails here), so a refused
@@ -165,9 +166,9 @@ import Testing
         func run(_ id: String, _ step: String, _ exec: String) async -> ExecutionResultPayload? {
             await look()
             let confirms = h.sink.confirms.count, results = h.sink.results.count
-            h.deliver(plan(id, step))
+            h.deliver(plan(id, step), observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.confirms.count > confirms && h.sink.confirms.last?.reason == .autopilot })
-            h.deliver(exec)
+            h.deliver(exec, observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.results.count == results + 1 })
             return h.sink.results.last
         }
@@ -196,10 +197,10 @@ import Testing
             let step = #"{"step_id":"s1","index":1,"x":null,"y":null,"bbox":null,"action":"hotkey","label":"select all","risk_level":"safe","key":"a","modifiers":["cmd"]}"#
             await look()
             let confirms = h.sink.confirms.count, results = h.sink.results.count
-            h.deliver(plan("x1", step))
+            h.deliver(plan("x1", step), observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.confirms.count > confirms && h.sink.confirms.last?.reason == .autopilot })
             h.probe.latch.move(dx: 40, dy: 0)
-            h.deliver(stepJSON(plan: "x1", step: "s1", action: "hotkey", confirmed: false, extra: #","key":"a","modifiers":["cmd"]"#))
+            h.deliver(stepJSON(plan: "x1", step: "s1", action: "hotkey", confirmed: false, extra: #","key":"a","modifiers":["cmd"]"#), observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.results.count == results + 1 })
             #expect(h.sink.results.last?.ok == false)  // refused: the takeover latch fired
         case .physicalKey:
@@ -209,13 +210,30 @@ import Testing
             let step = #"{"step_id":"s1","index":1,"x":null,"y":null,"bbox":null,"action":"hotkey","label":"select all","risk_level":"safe","key":"a","modifiers":["cmd"]}"#
             await look()
             let confirms = h.sink.confirms.count
-            h.deliver(plan("x2", step, auto: false))
+            h.deliver(plan("x2", step, auto: false), observationID: h.latestID)
             #expect(await h.waitUntil { h.overlay.flightPath?.planID == "x2" })
             h.core.hotkeyPressed(.escape)
             #expect(await h.waitUntil { h.sink.confirms.count > confirms && h.sink.confirms.last?.approved == false })
         case .taskEnded:
             h.deliver(#"{"id":"clr","ts":1,"type":"clear_overlay","payload":{"what":"flight_path"}}"#)
             #expect(await h.waitUntil { h.overlay.clearedFlightPath > 0 })
+        case .refusedDrag:
+            // Round 26 (Gemini r25 should-fix 3): a drag cancelled at its release pressed, posted
+            // Escape and released at the grip, which may have moved the caret.
+            h.actuator.outcome = .aborted(.dropRefused)
+            let step = #"{"step_id":"s1","index":1,"x":300,"y":500,"bbox":null,"to_x":260,"to_y":500,"to_bbox":null,"action":"drag","label":"handle","risk_level":"safe"}"#
+            let result = await run("d1", step, stepJSON(plan: "d1", step: "s1", action: "drag", confirmed: false,
+                                                        extra: #","x":300,"y":500,"to_x":260,"to_y":500"#))
+            #expect(result?.errorCode == .dropRefused)
+            h.actuator.outcome = .completed(cursor: CGPoint(x: 428, y: 318))
+        case .failedHover:
+            // A step that failed after acting (events may have been posted).
+            h.actuator.outcome = .failed("could not post mouse move")
+            let step = #"{"step_id":"s1","index":1,"x":300,"y":500,"bbox":null,"action":"hover","label":"edge","risk_level":"safe"}"#
+            let result = await run("h1", step, stepJSON(plan: "h1", step: "s1", action: "hover", confirmed: false,
+                                                        extra: #","x":300,"y":500"#))
+            #expect(result?.errorCode == .actuationFailed)
+            h.actuator.outcome = .completed(cursor: CGPoint(x: 428, y: 318))
         }
         let performed = h.actuator.performed.count
         let type = #"{"step_id":"s1","index":1,"x":null,"y":null,"bbox":null,"action":"type","label":"search","risk_level":"safe","text":"fade out"}"#
@@ -243,5 +261,7 @@ import Testing
         #expect(!(await typeAfterClick(.physicalKey)))
         #expect(!(await typeAfterClick(.rejectedPreview)))
         #expect(!(await typeAfterClick(.taskEnded)))
+        #expect(!(await typeAfterClick(.refusedDrag)))
+        #expect(!(await typeAfterClick(.failedHover)))
     }
 }

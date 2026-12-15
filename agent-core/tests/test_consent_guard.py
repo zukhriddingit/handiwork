@@ -6,7 +6,9 @@ def button(title, x):
 
 
 def obs(*titles):
-    return {"ax_tree_json": {"nodes": [button(t, i * 100) for i, t in enumerate(titles)]}}
+    return {
+        "ax_tree_json": {"nodes": [{"role": "AXWindow"}] + [button(t, i * 100) for i, t in enumerate(titles)]}
+    }
 
 
 def click(ax_id, label):

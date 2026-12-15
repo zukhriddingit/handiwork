@@ -1,0 +1,23 @@
+{
+  "run_step": {
+    "action": "hover", "step_id": "h1", "label": "Reveal handle",
+    "x": 456.5, "y": 531, "duration_ms": 300,
+    "source": "compiled", "resolved_by": "phash", "ok": true, "elapsed_ms": 420
+  },
+  "skill": {
+    "skill_id": "reveal_handle", "version": 1, "bundle_id": "org.example",
+    "intent_triggers": ["Fade clip"], "parameters": [],
+    "stats": { "runs": 0, "heals": 0, "avg_ms": 0 },
+    "steps": [
+      {
+        "action": "hover", "step_id": "h1", "risk_level": "safe",
+        "relative_window_xy": [0.7, 0.4], "duration_ms": 300
+      },
+      {
+        "action": "drag", "step_id": "d1", "risk_level": "caution", "depends_on": ["h1"],
+        "relative_window_xy": [0.7, 0.4], "visual_anchor_phash": "a4f9c2d17e0b3c58",
+        "to_offset": { "dx": -96, "dy": 0 }
+      }
+    ]
+  }
+}

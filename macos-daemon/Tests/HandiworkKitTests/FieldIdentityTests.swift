@@ -61,11 +61,11 @@ import Testing
         h.probe.simulatedFocus = lookFocus
         h.deliver(#"{"id":"obs","ts":1,"type":"observe_request","payload":{"include":["ax_tree"],"max_depth":3,"max_nodes":50}}"#)
         #expect(await h.waitUntil { h.sink.messages("observation").count == 1 })
-        h.deliver(Self.typePlan)
+        h.deliver(Self.typePlan, observationID: h.latestID)
         #expect(await h.waitUntil { h.sink.confirms.last?.reason == .autopilot })
         h.probe.simulatedFocus = keystrokeFocus
         beforeStep(h)
-        h.deliver(Self.typeStep(field))
+        h.deliver(Self.typeStep(field), observationID: h.latestID)
         #expect(await h.waitUntil { h.sink.results.count == 1 })
         return Outcome(result: h.sink.results.first, confirm: h.sink.confirms.last, typed: !h.actuator.performed.isEmpty,
                        field: h.actuator.performed.first?.field)
@@ -261,16 +261,16 @@ import Testing
             h.deliver(observe)
             #expect(await h.waitUntil { h.sink.messages("observation").count == 1 })
             let click = #"{"id":"prev-c","ts":1,"type":"flight_path_preview","payload":{"plan_id":"c1","source":"hybrid_vlm","estimated_ms":300,"auto_confirm":true,"steps":[{"step_id":"s1","index":1,"x":920,"y":110,"bbox":null,"action":"click","label":"search","risk_level":"safe"}]}}"#
-            h.deliver(click)
+            h.deliver(click, observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.confirms.last?.reason == .autopilot })
-            h.deliver(stepJSON(plan: "c1", step: "s1", confirmed: false, extra: #","x":920,"y":110"#))
+            h.deliver(stepJSON(plan: "c1", step: "s1", confirmed: false, extra: #","x":920,"y":110"#), observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.results.count == 1 })
             h.deliver(observe.replacingOccurrences(of: #""id":"obs""#, with: #""id":"obs2""#))
             #expect(await h.waitUntil { h.sink.messages("observation").count == 2 })
-            h.deliver(Self.typePlan)
+            h.deliver(Self.typePlan, observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.confirms.count == 2 && h.sink.confirms.last?.reason == .autopilot })
             h.probe.simulatedPointFocus = under
-            h.deliver(Self.typeStep(field))
+            h.deliver(Self.typeStep(field), observationID: h.latestID)
             #expect(await h.waitUntil { h.sink.results.count == 2 })
             return Outcome(result: h.sink.results.last, confirm: h.sink.confirms.last,
                            typed: h.actuator.performed.contains { $0.action == .type }, field: nil)

@@ -39,7 +39,7 @@ extension AbortReason {
         switch self {
         case .escape: .esc
         case .mouseDrift: .mouseJiggle
-        case .focusChanged, .consequential: .focusChanged
+        case .focusChanged, .consequential, .dropRefused: .focusChanged
         case .cancelled: .timeout
         }
     }
@@ -50,6 +50,11 @@ public enum DestructiveGate {
     /// a plan lands wherever the earlier steps put the focus, which is unknowable at preview time).
     /// `caretTarget` is the clicked field typed keys reach when the app names only its window as
     /// focused (UnreportedFieldFocus); a Return is judged against it too.
+    static func destructiveDrop(_ name: String) -> Bool {
+        consequential(label: name, text: nil, key: nil)
+            || name.range(of: #"\bbin\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     static func consequential(label: String, text: String?, key: String?, modifiers: [Modifier]? = nil,
                               keyTarget: InputFocus? = nil, caretTarget: InputFocus? = nil,
                               judgeReturn: Bool = true) -> Bool {
@@ -281,6 +286,15 @@ public enum StepValidator {
         switch step.action {
         case .click, .doubleClick, .rightClick:
             if !(finite(step.x) && finite(step.y)) { return "\(step.action.rawValue) needs x and y" }
+        case .hover:
+            guard finite(step.x), finite(step.y), Hover.valid(step.durationMs),
+                  step.key == nil, step.text == nil, step.modifiers.isEmpty,
+                  step.dx == nil, step.dy == nil, step.toX == nil, step.toY == nil, step.holdMs == nil
+            else { return "hover needs only x, y and an optional dwell" }
+        case .drag:
+            if !(finite(step.x) && finite(step.y) && finite(step.toX) && finite(step.toY)) { return "drag needs both points" }
+            if step.x == step.toX && step.y == step.toY { return "drag needs distinct points" }
+            if !Drag.valid(duration: step.durationMs, hold: step.holdMs) { return "invalid drag timing" }
         case .scroll:
             if !(finite(step.x) && finite(step.y)) { return "scroll needs x and y" }
             let dx = step.dx ?? 0
@@ -307,6 +321,8 @@ public enum StepOrder {
         let planned = remaining[i]
         guard planned.action == step.action, planned.x == step.x, planned.y == step.y,
               planned.text == step.text, planned.key == step.key, (planned.modifiers ?? []) == step.modifiers,
+              planned.toX == step.toX, planned.toY == step.toY,
+              planned.durationMs == step.durationMs, planned.holdMs == step.holdMs,
               planned.dx == step.dx, planned.dy == step.dy else { return nil }
         return i
     }

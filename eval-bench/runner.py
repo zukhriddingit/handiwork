@@ -54,6 +54,7 @@ import httpx
 
 from drift_sandboxes.model import expected_state, load_spec, resolve_view
 from drift_sandboxes.server import SandboxServer
+from harness import weekly
 from harness.budget import unknown_call_bound
 from harness.core_process import TOKEN_ENV, CoreProcess, CoreToken, free_port, parse_cmd
 from harness.macos import fixture_changes, fixture_inventory
@@ -80,6 +81,8 @@ DEFAULT_WINDOW = (80, 60, 1200, 900)  # browser window x, y, w, h in points on t
 # closed on battery during full-haiku-25). That is not the agent's result, so the cell is run again
 # after a wait, at most this many times; each retry is counted and its trace kept.
 UNREACHABLE = "MODEL_CONNECTION_FAILED"
+# A provider outage (5xx, 529 overloaded) is not the agent's result either.
+MODEL_UNAVAILABLE = frozenset(f"MODEL_HTTP_{code}" for code in (500, 502, 503, 504, 529))
 UNREACHABLE_RETRIES = 3
 UNREACHABLE_WAIT_S = 60.0
 # A run request lost on the way: the core, answering, has never heard of the run for this long.
@@ -126,7 +129,7 @@ def plan_cells(
 ) -> list[Cell]:
     """Arm C order per task and trial: run 1, run 2, the ablation cells (persist_heal=false, same
     skill), the first drifted run 3 (persist_heal=true); every later drift type gets a fresh lineage
-    with a setup compile. Run 4 verify replays are added at run time, only after a heal."""
+    with a setup compile. Run 4 verifies a heal or a successful weekly drift."""
     cells: list[Cell] = []
     n = 0
 
@@ -647,7 +650,7 @@ class Runner:
             steps.append({"appearance": "light"})
         steps.extend(cell.task.undo.get("steps", []))
         errors = []
-        if self.args.vm:
+        if self.args.vm and cell.task.check["type"] != "weekly_video":
             # A menu left open by the agent blocks the app from opening windows for every later
             # task (seen with Finder in the VM). Close any open menu before undoing.
             await asyncio.to_thread(close_menus, m.run)
@@ -834,13 +837,13 @@ class Runner:
                 return checkpoint_id, "restored_" + reason
         return None, reason
 
-    async def _recover(self, run_id):
+    async def _recover(self, run_id, timeout_s=None):
         """The run's result after its request was lost, or None when the request never reached the
         core: the core, answering, has not heard of the run for `not_started_s` and never said it
         was acting on it (it answers 202 for a run it is acting on, and keeps the result of one it
         finished). Anything else that leaves the run's state unknown stops the benchmark before the
         UI is changed under a running core."""
-        deadline = time.monotonic() + self.args.run_timeout_s
+        deadline = time.monotonic() + (timeout_s or self.args.run_timeout_s)
         unknown_since = None
         acknowledged = False  # a run the core said it was acting on never counts as not started
         while time.monotonic() < deadline:
@@ -878,6 +881,7 @@ class Runner:
                 "mode": self.mode,
                 "vm": self.args.vm,
                 "vm_run_name": os.environ.get("HANDIWORK_VM_RUN_NAME") if self.args.vm else None,
+                "chrome_version": os.environ.get("HANDIWORK_VM_CHROME_VERSION") if self.args.vm else None,
                 "arm": cell.arm,
                 "trial": cell.trial,
                 "run_index": cell.run_index,
@@ -891,10 +895,11 @@ class Runner:
 
     async def execute(self, cell: Cell, attempt: int = 0) -> dict:
         """Run one cell end to end. Returns a summary dict (row or None, success, cost, result)."""
+        cell = weekly.bind_week(cell)
         await self._ensure_core(cell)
         self._verify_health((await self.http.get(f"{self.core_url}/health")).json())
         run_id = new_run_id()
-        ctx: dict[str, Any] = {"run_id": run_id, "drift": cell.drift}
+        ctx: dict[str, Any] = {"run_id": run_id, "drift": cell.drift, "run_index": cell.run_index}
         skill_id = None
         lineage_reason = None
         replay = cell.arm == ARM_C and cell.run_index > 1
@@ -940,9 +945,12 @@ class Runner:
                     confirms = cell.task.stand_in_confirms if self.stand_in else []
                     watching = self.stand_in.watch(confirms) if confirms else contextlib.nullcontext(watch)
                     with watching as watch:
-                        r = await self.http.post(f"{self.core_url}/api/run", json=req)
+                        options = {}
+                        if cell.task.request_timeout_s:
+                            options["timeout"] = httpx.Timeout(cell.task.request_timeout_s, connect=5.0)
+                        r = await self.http.post(f"{self.core_url}/api/run", json=req, **options)
                 except httpx.TransportError:
-                    r = await self._recover(run_id)
+                    r = await self._recover(run_id, cell.task.request_timeout_s)
                     if r is None:
                         error = CORE_NOT_REACHED
             if error:
@@ -966,7 +974,7 @@ class Runner:
             self.totals.core_errors += 1
         if result is not None and error is None and result.get("error"):
             error = str(result["error"])[:500]
-        retried = error in (UNREACHABLE, CORE_NOT_REACHED)
+        retried = error in (UNREACHABLE, CORE_NOT_REACHED) or error in MODEL_UNAVAILABLE
         if outcome == "attempt" and retried and attempt < UNREACHABLE_RETRIES:
             return await self._rerun_unreachable(cell, attempt, run_id, trace, result, ctx, error)
         echoed = (result or {}).get("run_id")
@@ -1010,6 +1018,10 @@ class Runner:
             layout = None
             try:
                 success, evidence = await self.macos.acheck(cell.task, self.sandbox_url, run_id)
+                if pixels := evidence.pop("_title_pixels", None):
+                    evidence["title_sample"] = await asyncio.to_thread(
+                        weekly.save_title, pixels, self.trace_dir, run_id
+                    )
                 if inventory := ctx.get("fixture_inventory"):
                     changes = await asyncio.to_thread(fixture_changes, inventory)
                     evidence.update(changes)
@@ -1037,7 +1049,7 @@ class Runner:
             category=cell.task.category,
             arm=cell.arm,
             run_index=cell.run_index,
-            drift_type=None if cell.drift == "appearance" else cell.drift,
+            drift_type=None if cell.drift in ("appearance", "layout") else cell.drift,
             selector_signals=cell.selector_signals if cell.arm == ARM_C else None,
             trial=cell.trial,
             success=success,
@@ -1075,6 +1087,7 @@ class Runner:
         meta = {
             "vm": self.args.vm,
             "vm_run_name": os.environ.get("HANDIWORK_VM_RUN_NAME") if self.args.vm else None,
+            "chrome_version": os.environ.get("HANDIWORK_VM_CHROME_VERSION") if self.args.vm else None,
             "run_id": run_id,
             "session": self.session,
             "provider": self.provider,
@@ -1143,7 +1156,9 @@ class Runner:
             calls = tel.get("vlm_calls") or 0
             self.totals.unknown_calls += calls
             self.totals.reserved_usd += calls * unknown_call_bound(tel.get("model_used") or self.model)
-        what = "core not reached" if error == CORE_NOT_REACHED else "model unreachable"
+        what = {CORE_NOT_REACHED: "core not reached"}.get(error) or (
+            "model unavailable" if error in MODEL_UNAVAILABLE else "model unreachable"
+        )
         failed = {"result": result, "outcome": what.replace(" ", "_"), "error": error}
         self._write_trace(run_id, {**trace, **failed})
         append_jsonl(
@@ -1215,7 +1230,7 @@ class Runner:
                 cell.verify_after_heal
                 and row is not None
                 and row["success"] and row["agent_ok"]
-                and row["heals"] > 0
+                and (row["heals"] > 0 or cell.task.check["type"] == "weekly_video")
                 and cell.allow_heal
                 and cell.persist_heal
                 and not self._over_budget()
@@ -1224,7 +1239,7 @@ class Runner:
                 v = await self.execute(vcell)
                 self.totals.verify_runs += 1
                 self._print(i, total, vcell, v)
-                if v["row"] is not None:
+                if v["row"] is not None and row["heals"] > 0:
                     vr = v["row"]
                     append_jsonl(
                         self.results / "heal_checks.jsonl",
@@ -1460,7 +1475,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             ap.error("--stand-in-confirm needs --daemon-log")
         args.core_url = args.core_url or f"http://192.168.64.1:{CORE_PORT}"
         args.close_tabs = args.window_bounds = True
-        drifts.append("appearance")
+        drifts.extend(["appearance", "layout"])
     if args.drift_types and not set(args.drift_types) <= set(drifts):
         ap.error(f"--drift-types must be a subset of {drifts}")
     args.tasks = [t.strip() for t in args.tasks.split(",")] if args.tasks else None

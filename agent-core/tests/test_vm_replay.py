@@ -200,7 +200,7 @@ def test_sparse_coordinate_click_compiles_the_field_that_gained_focus(observatio
     field = table(observation)[2]
     field["focused"] = True
     x, y = center(field["frame"])
-    sparse = observation | {"ax_tree_json": {"nodes": []}}
+    sparse = observation | {"ax_tree_json": {"nodes": [dict(role="AXWindow")]}}
     click = Trace(answer, sparse, Target(x, y, signal="vlm"), after=observation)
     typing = Trace({"action": "type", "text": "hello"}, observation, Target())
     skill, _ = compile_trace("form", "Fill name", [click, typing])

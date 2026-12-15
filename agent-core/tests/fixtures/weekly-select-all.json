@@ -1,0 +1,60 @@
+{"actions": [
+  {
+    "action": "click",
+    "label": "Text field [30] in Filters panel",
+    "risk_level": "safe",
+    "modifiers": [],
+    "ax_id": 30
+  },
+  {
+    "action": "hotkey",
+    "label": "Select all text in the focused Text field before replacing it",
+    "risk_level": "safe",
+    "modifiers": [
+      "cmd"
+    ],
+    "key": "a"
+  },
+  {
+    "action": "type",
+    "label": "Text field [30] replace selected #timecode# with EMBER",
+    "risk_level": "safe",
+    "modifiers": [],
+    "text": "EMBER"
+  }
+],
+"view": {"window_number": 44, "window_title": "…/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut", "window_frame": {"h": 680, "w": 1024, "x": 0, "y": 30}, "bundle_id": "com.Meltytech.Shotcut", "app_name": "Shotcut", "ax_tree_json": {"bundle_id": "com.Meltytech.Shotcut", "nodes": [{"role": "AXWindow", "parent": -1, "idx": 0, "frame": {"h": 680, "w": 1024, "x": 0, "y": 30}, "focused": true, "subrole": "AXStandardWindow", "title": "…/repo/eval-bench/tmp/weekly/weekly.mlt - 1280x720 30.00fps 2ch - Shotcut"},
+{"role": "AXCheckBox", "parent": 0, "idx": 1, "enabled": true, "frame": {"h": 47, "w": 12, "x": 1009, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 2, "enabled": true, "frame": {"h": 47, "w": 60, "x": 4, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 3, "enabled": true, "frame": {"h": 47, "w": 59, "x": 65, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 4, "enabled": true, "frame": {"h": 47, "w": 38, "x": 125, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 5, "enabled": true, "frame": {"h": 47, "w": 69, "x": 259, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 6, "enabled": true, "frame": {"h": 47, "w": 64, "x": 329, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 7, "enabled": true, "frame": {"h": 47, "w": 48, "x": 394, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 8, "enabled": true, "frame": {"h": 47, "w": 49, "x": 443, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 9, "enabled": true, "frame": {"h": 47, "w": 55, "x": 493, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 10, "enabled": true, "frame": {"h": 47, "w": 44, "x": 549, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 11, "enabled": true, "frame": {"h": 47, "w": 65, "x": 594, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 12, "enabled": true, "frame": {"h": 47, "w": 46, "x": 660, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 13, "enabled": true, "frame": {"h": 47, "w": 38, "x": 707, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 14, "enabled": true, "frame": {"h": 47, "w": 57, "x": 746, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 15, "enabled": true, "frame": {"h": 47, "w": 77, "x": 804, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 16, "enabled": true, "frame": {"h": 47, "w": 40, "x": 171, "y": 62}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 18, "enabled": true, "frame": {"h": 14, "w": 18, "x": 813, "y": 114}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 19, "enabled": true, "frame": {"h": 14, "w": 18, "x": 794, "y": 114}, "focused": false},
+{"role": "AXCheckBox", "parent": 0, "idx": 21, "enabled": true, "frame": {"h": 28, "w": 32, "x": 10, "y": 184}, "focused": false},
+{"role": "AXCheckBox", "parent": 0, "idx": 24, "enabled": true, "frame": {"h": 28, "w": 32, "x": 10, "y": 204}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 26, "enabled": true, "frame": {"h": 24, "w": 24, "x": 10, "y": 311}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 27, "enabled": true, "frame": {"h": 24, "w": 24, "x": 39, "y": 311}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 29, "enabled": true, "frame": {"h": 24, "w": 24, "x": 74, "y": 311}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 30, "enabled": true, "frame": {"h": 24, "w": 24, "x": 103, "y": 311}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 31, "enabled": true, "frame": {"h": 24, "w": 24, "x": 132, "y": 311}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 33, "enabled": true, "frame": {"h": 24, "w": 24, "x": 167, "y": 311}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 36, "enabled": true, "frame": {"h": 24, "w": 24, "x": 231, "y": 311}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 40, "enabled": true, "frame": {"h": 20, "w": 20, "x": 372, "y": 345}, "focused": false},
+{"role": "AXButton", "parent": 0, "idx": 41, "enabled": true, "frame": {"h": 20, "w": 20, "x": 397, "y": 345}, "focused": false},
+{"role": "AXTextField", "parent": 0, "idx": 43, "enabled": true, "frame": {"h": 91, "w": 339, "x": 78, "y": 372}, "focused": false, "value": "#timecode#"},
+{"role": "AXScrollBar", "parent": 0, "idx": 44, "enabled": true, "frame": {"h": 16, "w": 384, "x": 0, "y": 398}, "focused": false},
+{"role": "AXScrollBar", "parent": 0, "idx": 45, "enabled": true, "frame": {"h": 63, "w": 16, "x": 384, "y": 335}, "focused": false},
+{"role": "AXTextField", "parent": 0, "idx": 53, "enabled": true, "frame": {"h": 24, "w": 178, "x": 842, "y": 166}, "focused": false, "identifier": "QApplication.MainWindow.ElementsDock.QWidget.QWidget.LineEditClear", "description": "search (English only)", "title": "search (English only)"},
+{"role": "AXGroup", "parent": 0, "idx": 59, "enabled": true, "frame": {"h": 27, "w": 400, "x": 0, "y": 414}, "focused": false}], "window_frame": {"h": 680, "w": 1024, "x": 0, "y": 30}, "truncated": false}}}

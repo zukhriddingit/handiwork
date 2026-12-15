@@ -5,6 +5,7 @@ from functools import cache
 from pathlib import Path
 from typing import ClassVar
 
+import jsonschema_rs
 from jsonschema import Draft202012Validator
 from pydantic import RootModel, model_validator
 from referencing import Registry, Resource
@@ -40,11 +41,26 @@ def validator(reference):
     return Draft202012Validator({"$ref": f"https://handiwork.local/schemas/{reference}"}, registry=registry())
 
 
+@cache
+def ipc_validator():
+    """Compile once for the many messages and AX nodes in a single replay."""
+    schema = registry().contents("https://handiwork.local/schemas/ipc.schema.json")
+    return jsonschema_rs.Draft202012Validator(schema, offline=True)
+
+
 class Contract(RootModel[dict]):
     reference: ClassVar[str]
 
     @model_validator(mode="after")
     def check_schema(self):
+        # Keep the same redacted error paths on invalid messages. Never propagate
+        # a native conversion error containing user text or screenshot data.
+        if self.reference == "ipc.schema.json":
+            try:
+                if ipc_validator().is_valid(self.root):
+                    return self
+            except (TypeError, ValueError, OverflowError):
+                pass
         error = next(validator(self.reference).iter_errors(self.root), None)
         if error:
             # Error messages can otherwise include image data and arbitrary user text.

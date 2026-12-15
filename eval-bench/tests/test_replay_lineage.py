@@ -99,8 +99,19 @@ async def test_drift_uses_verified_cold_revision_after_false_positive_warm(tmp_p
 @pytest.mark.skipif(
     not (AGENT_CORE_DIR / ".venv").exists(), reason="requires the in-process core environment"
 )
-@pytest.mark.parametrize("failures,error", [(1, None), (9, "MODEL_CONNECTION_FAILED")])
-async def test_a_run_that_could_not_reach_the_model_is_run_again(tmp_path, monkeypatch, failures, error):
+@pytest.mark.parametrize(
+    "failures,cause,error,outcome",
+    [
+        (1, "MODEL_CONNECTION_FAILED", None, "model_unreachable"),
+        (9, "MODEL_CONNECTION_FAILED", "MODEL_CONNECTION_FAILED", "model_unreachable"),
+        # hw-weekly-2: one HTTP 503 on the first call ended a week-1 learning run.
+        (1, "MODEL_HTTP_503", None, "model_unavailable"),
+        (9, "MODEL_HTTP_529", "MODEL_HTTP_529", "model_unavailable"),
+    ],
+)
+async def test_a_run_that_could_not_reach_the_model_is_run_again(
+    tmp_path, monkeypatch, failures, cause, error, outcome
+):
     """full-haiku-25: the host slept with its lid closed on battery, and 15 runs failed in 5 ms
     each with MODEL_CONNECTION_FAILED. They are not the agent's result."""
     import httpx
@@ -123,7 +134,7 @@ async def test_a_run_that_could_not_reach_the_model_is_run_again(tmp_path, monke
             calls.append(kwargs["json"]["run_id"])
             if len(calls) > failures:
                 return response
-            offline_result = response.json() | {"ok": False, "error": "MODEL_CONNECTION_FAILED"}
+            offline_result = response.json() | {"ok": False, "error": cause}
             return httpx.Response(200, json=offline_result)
 
         monkeypatch.setattr(runner.http, "post", offline)
@@ -132,7 +143,7 @@ async def test_a_run_that_could_not_reach_the_model_is_run_again(tmp_path, monke
         assert [r["error"] for r in logged] == [error] and out["row"] == logged[0]  # one row per cell
         assert runner.totals.unreachable_retries == min(failures, 3) and len(calls) == len(set(calls))
         meta = [json.loads(line) for line in (tmp_path / "runs_meta.jsonl").read_text().splitlines()]
-        assert sum(m.get("outcome") == "model_unreachable" for m in meta) == min(failures, 3)
+        assert sum(m.get("outcome") == outcome for m in meta) == min(failures, 3)
     finally:
         await runner.teardown()
 
@@ -184,7 +195,7 @@ async def test_every_sandbox_replays_its_relabeled_fields(tmp_path):
     field the replay's own click put the caret in is the step's."""
     ids = ["sandbox_exporter_export_csv", "sandbox_modal_form_new_contact",
            "sandbox_settings_email_notifications", "sandbox_toolbar_editor_save_draft",
-           "sandbox_wizard_create_project"]
+           "sandbox_wizard_create_project", "sandbox_board_move_card"]
     tasks = [t for t in load_tasks() if t.id in ids]
     args = parse_args(
         ["--mode", "sim", "--in-process", "--arms", "c", "--drift-types", "renamed,renamed_id,combined",
@@ -198,6 +209,9 @@ async def test_every_sandbox_replays_its_relabeled_fields(tmp_path):
         await runner.teardown()
     rows = [json.loads(line) for line in (tmp_path / "runs.jsonl").read_text().splitlines()]
     replays = [r for r in rows if r["run_index"] == 3]
-    assert len(replays) == 15
+    assert len(replays) == len(ids) * 3
+    board = [r for r in rows if r["task_id"] == "sandbox_board_move_card"]
+    assert all(r["drag_count"] == 1 for r in board)
+    assert next(r for r in board if r["run_index"] == 2)["vlm_calls"] == 0
     failed = [(r["task_id"], r["drift_type"], r["error"]) for r in rows if not r["success"]]
     assert not failed

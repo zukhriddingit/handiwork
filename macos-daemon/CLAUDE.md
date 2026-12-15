@@ -16,7 +16,7 @@
 2. `Sensors/AXInspector.swift`:
    - Uses `AXUIElementCreateSystemWide()` + `AXUIElementCopyElementAtPosition` to read the exact UI node under `(x, y)` in < 5ms.
    - Extracts: `kAXRoleAttribute`, `kAXSubroleAttribute`, `kAXTitleAttribute`, `kAXDescriptionAttribute`, `kAXIdentifierAttribute`, `kAXValueAttribute`, `kAXPositionAttribute`, `kAXSizeAttribute`, and a 5-level ancestor path (used to build stable `ax_selector` paths for compiled skills).
-   - Also provides `dumpFocusedWindowTree(maxDepth:maxNodes:)` filtering out zero-size/invisible nodes to keep payloads compact.
+   - `dumpFocusedWindowTree(maxDepth:maxNodes:)` filters zero-size, invisible and off-screen nodes. Skip invisible and wholly off-screen subtrees before reading children, including during page-origin searches. Check each display in global CoreGraphics points. Frameless containers and zero-size wrappers on a display can still have visible children.
 3. `Sensors/ScreenCropper.swift`:
    - Uses `ScreenCaptureKit` (`SCScreenshotManager.captureImage`) on-demand ONLY (never continuous video streaming).
    - Produces two base64 JPEG images on invoke:
@@ -41,10 +41,11 @@
    - Renders pulsing translucent bounding box rings for **Ghost Guide** teach mode.
    - Renders subtle 28px animated halo ring around the live cursor reflecting `cursor_halo_state`.
 7. `Actuator/InputActuator.swift`:
-   - Executes `click`, `double_click`, `right_click`, `type`, `hotkey`, `scroll` via `CGEvent`.
+   - Executes `click`, `double_click`, `right_click`, `hover`, `drag`, `type`, `hotkey`, `scroll` via `CGEvent`.
+   - A drag previews two reticles with one number. Hold at the grip for `hold_ms`, then post one `leftMouseDragged` event 12 points toward the drop. Pause for 50 ms and ease from there to the drop in roughly 8 ms ticks over the remainder of `duration_ms`. For travel of 12 points or less, post once at the drop and hold there for `duration_ms`. Check takeover, Escape and drift along the posted segment throughout. Settle for 60 ms and release at the approved drop. On takeover, timeout or failure after pressing, post Escape and release at the grip. Release any modifiers on every exit.
    - Smooth cubic-bezier cursor interpolation (`120ms` glide) so the user can visually follow where the agent is moving.
-   - **Kill Switch**: Before and during every 8ms interpolation tick, compares actual `NSEvent.mouseLocation` against expected synthetic position. If Euclidean drift > 18px OR `Esc` is pressed, immediately halts execution, clears `FlightPathPanel`, and sends `execution_result(ok: false, error_code: "USER_ABORT")`.
-   - Supports **Watch-Once Recorder** (`CGEventTap` capturing user clicks + AX selectors + 128x128 template crops around clicked elements).
+   - **Kill Switch**: Before and during every 8ms interpolation tick, compares actual `NSEvent.mouseLocation` against expected synthetic position. If Euclidean drift > 18 pt OR `Esc` is pressed, immediately halts execution, clears `FlightPathPanel`, and sends `execution_result(ok: false, error_code: "USER_ABORT")`.
+   - Supports **Watch-Once Recorder** (`CGEventTap` capturing clicks and drags with AX selectors and 128×128 anchor crops at both ends of each drag).
 
 ## Coordinate System Invariant (Critical — Do Not Violate)
 - AppKit (`NSEvent.mouseLocation`, `NSWindow.frame`) uses **bottom-left origin**.
@@ -59,17 +60,17 @@
 2. **Answer `observe_request`.** Reply with an `observation` whose `reply_to` is the request's `id`, including only what `include` asks for. Always fill `window_frame`, `window_image_size` and `crop_frame` when the matching image is present; the core cannot map pixels to points without them.
 3. **AX tree contents.** `ax_tree_json.nodes` is a flat DFS pre-order list with `idx`, `parent`, `depth`. Roots are the focused window of the frontmost app **and** that app's menu bar (top-level items, plus the items of any menu that is currently open). Without the menu bar a skill can never click `File`.
 4. **Web content.** Chromium browsers and Electron apps expose no web accessibility tree until asked. Before dumping, set the `AXManualAccessibility` attribute to true on the application element; if that fails, try `AXEnhancedUserInterface`. Use `AXDOMIdentifier` as `identifier` for web nodes when `kAXIdentifierAttribute` is empty. Safari exposes web content without this.
-5. **`execute_step`.** Reply with exactly one `execution_result` per step, within 5 seconds. After acting, wait for the UI to settle (about 150 ms) and compute `post_ax_hash` over the focused window's tree (role, title, identifier, frame rounded to whole points).
+5. **`execute_step`.** Queue exactly one `execution_result` within 4 seconds of receipt, leaving 1 second of the core's ACK window for transport. After settling (normally 150 ms), allow 120 ms for focus and 180 ms for the focused window's tree hash. Return a null `post_ax_hash` when the read times out or `include_post_ax_hash` is false. Always check focus.
 6. **Destructive gate (hard rule 3).** An `execute_step` with `risk_level: "destructive"` and `confirmed != true` is refused with `error_code: "DESTRUCTIVE_NOT_CONFIRMED"`. No exceptions for autopilot.
-7. **`flight_path_preview` and confirmation.** Draw the path, then wait for Space or Esc and send `user_confirm_plan`. When `auto_confirm` is true and no step is destructive, show the path for about 400 ms and send `approved: true, reason: "autopilot"` without waiting. A plan containing any destructive step always waits for Space.
+7. **`flight_path_preview` and confirmation.** Draw the path, then wait for Space or Esc and send `user_confirm_plan`. When eligible for Autopilot, show the path for about 400 ms and send `approved: true, reason: "autopilot"`. The local Fast Replay option shortens subsequent automatic previews to 100 ms after a completed automatic plan in the same app during compiled replay. A plan containing any destructive step always waits for Space.
 8. **Space and Esc are only hotkeys while a plan is on screen.** Register them when a preview appears and unregister them the moment it is confirmed, cancelled or cleared. Registering Space globally would break typing in every app.
 9. **No permission, no crash.** With Accessibility missing, the daemon still runs, reports `ax_trusted: false`, returns observations with `ax_tree_json: null`, and answers `execute_step` with `NOT_TRUSTED`. Ask for permission once at launch via `AXIsProcessTrustedWithOptions`, never in a loop.
 10. **Hotkeys.** Set `HANDIWORK_PROMPT_HOTKEY` (default `ctrl+alt+space`) or `HANDIWORK_RECORD_HOTKEY` (default `alt+shift+r`) to a chord or `none`. Both menu commands remain available. Set `HANDIWORK_DOUBLE_TAP_OPTION=1` to enable the optional quick-prompt gesture. **Recorder.** `record_control start/stop` (from the core) and the record toggle (from the user, which sends `user_invoke` with `record_start` / `record_stop`) both drive the recorder. Emit one `recorded_action` per user action, merging consecutive typed characters into a single `type` action.
 11. **Kill switch is local (hard rule 2).** The abort decision never waits on the WebSocket. Put the decision in a pure function in `HandiworkKit` (`expected position, actual position, threshold -> abort?`) and test it.
 
 ## Command-Line Modes (for verification without a human)
-- `HandiworkDaemon --selftest`: print one JSON object with permission status, screens and configured hotkeys, then exit 0.
-- `HandiworkDaemon --emit-fixtures <dir>`: write one example JSON file per outgoing message type (`hello`, `cursor_context_tick`, `user_invoke`, `observation`, `execution_result`, `user_confirm_plan`, `recorded_action`), built with the real encoders, then exit. `make test-swift` validates these files against the schema.
+- `HandiworkDaemon --selftest`: print one JSON object with permission status, screens, supported actions and configured hotkeys, then exit 0.
+- `HandiworkDaemon --emit-fixtures <dir>`: write one example JSON file per outgoing message type (`hello`, `cursor_context_tick`, `user_invoke`, `observation`, `execution_result`, `user_confirm_plan`, `recorded_action`), including a drag with both endpoints, built with the real encoders, then exit. `make test-swift` validates these files against the schema.
 - `HandiworkDaemon --dump-observation`: print one `observation` envelope for the frontmost window to stdout, then exit.
 - `HandiworkDaemon --no-overlay`: run headless (no panels, no status item) for benchmark runs.
 - No flags: run as the menu-bar agent.
