@@ -8,6 +8,35 @@ struct LiveWindowTests {
     let local = LiveDestination(provider: .local, model: "test")
     let env = ["HANDIWORK_API_TOKEN": "test-only"]
 
+    @Test func blinkingCaretDoesNotSpendCallsButAnEditOrQuestionDoes() {
+        var feed = LiveFeed(local)
+        func pixels(_ columns: Range<Int>, rows: Int = 21) -> WindowPixels {
+            var bytes = [UInt8](repeating: 255, count: 160 * 80 * 4)
+            for row in 0..<rows {
+                for x in columns { bytes[(row * 160 + x) * 4] = 10 }
+            }
+            return WindowPixels(width: 160, rgba: bytes)
+        }
+        let blank = pixels(0..<0)
+        #expect(blank.looksSame(as: pixels(4..<10, rows: 44)))
+        #expect(!blank.looksSame(as: pixels(4..<10, rows: 11)))
+        feed.observe("A", pixels: blank)
+        #expect(feed.next() != nil)
+        feed.complete("12")
+        for i in 0..<10 {
+            feed.observe("blink\(i)", pixels: i.isMultiple(of: 2) ? pixels(4..<6) : blank)
+            #expect(feed.next() == nil)
+        }
+        #expect(!blank.looksSame(as: pixels(4..<6, rows: 2))) // punctuation
+        feed.observe("digit", pixels: pixels(2..<9))
+        #expect(feed.next()?.jpeg == "digit")
+        feed.complete("43")
+        feed.ask("What changed?")
+        feed.observe("digit", pixels: pixels(2..<9))
+        #expect(feed.next()?.question == "What changed?")
+        #expect(feed.count == 3)
+    }
+
     @Test func keepOnlyNewest() {
         var feed = LiveFeed(local)
         feed.observe("A")

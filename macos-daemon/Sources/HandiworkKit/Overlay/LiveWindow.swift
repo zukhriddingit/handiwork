@@ -34,6 +34,8 @@ struct LiveFeed {
     private var superseded = false
     private var sent: String?
     private var latest: String?
+    private var sentPixels: WindowPixels?
+    private var latestPixels: WindowPixels?
 
     init(_ destination: LiveDestination) { self.destination = destination }
 
@@ -41,14 +43,21 @@ struct LiveFeed {
         question = text
         superseded = busy
         sent = nil
+        sentPixels = nil
+        latestPixels = nil
         latest = nil  // require a fresh capture
     }
 
-    mutating func observe(_ image: String) { latest = image }
+    mutating func observe(_ image: String, pixels: WindowPixels? = nil) {
+        latest = image
+        latestPixels = pixels
+    }
 
     mutating func next() -> LiveFrame? {
         guard !busy, count < destination.limit, let latest, latest != sent else { return nil }
+        if let sentPixels, let latestPixels, latestPixels.looksSame(as: sentPixels) { return nil }
         sent = latest
+        sentPixels = latestPixels
         busy = true
         count += 1
         return LiveFrame(provider: destination.provider, model: destination.model, jpeg: latest,
@@ -140,7 +149,7 @@ final class LiveWindow {
                                                         scale: scale, expectedPID: app.processIdentifier)
                 guard token == generation else { return }
                 guard let image, current != nil else { stop("Check the window and Screen Recording permission."); return }
-                feed?.observe(image.base64)
+                feed?.observe(image.base64, pixels: image.livePixels)
                 sendIfNeeded()
                 try? await Task.sleep(for: .milliseconds(500))
             }
