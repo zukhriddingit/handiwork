@@ -14,53 +14,52 @@ It has three parts:
   for Codex. The marketplaces are at the repo root (`.claude-plugin/marketplace.json`,
   `.agents/plugins/marketplace.json`).
 
-## Before you start
+## Quick install
 
-- Handiwork's core and its menu-bar daemon run on the Mac (`./install.sh`, then `handiwork start`). The daemon needs
-  Accessibility and Screen Recording permission.
-- `uv` is on your `PATH`. The first start of the MCP server creates its virtual environment.
-- If the core has `HANDIWORK_API_TOKEN` set (in `agent-core/.env`), point the server at this repo; see
-  Settings below.
+First [install the Mac app](../../README.md#install). Setup offers to connect the agents it finds. For an existing installation, copy the command for your agent. Run `handiwork connect` to connect both when both CLIs are installed.
+
+Start a new agent session after connecting. Ask the agent to use Handiwork's `status` and `list_skills` tools. These checks leave your apps alone. The MCP server uses `uv` on your PATH to create its environment on first use. For a standard local install it finds the token automatically. Leave optional settings blank unless you changed the defaults.
 
 ## Claude Code
 
 ```bash
-claude plugin marketplace add zukhriddingit/handiwork
-claude plugin install handiwork@handiwork
+handiwork connect claude
 ```
 
-`claude plugin marketplace add /path/to/handiwork` (your clone) works too.
-When Claude Code asks for the plugin's options, give the repo folder. Change them later with
-`claude plugin configure handiwork`.
+To install manually from the root of your Handiwork checkout instead, run
+
+```bash
+claude plugin marketplace add "$PWD" && claude plugin install handiwork@handiwork
+```
 
 To try it for one session without installing anything:
 
 ```bash
-claude --plugin-dir /path/to/handiwork/plugins/handiwork
+claude --plugin-dir "$PWD/plugins/handiwork"
 ```
 
 ## Codex
 
 ```bash
-codex plugin marketplace add /path/to/handiwork
-codex plugin add handiwork@handiwork
+handiwork connect codex
 ```
 
-A Codex plugin cannot ask for settings, and Codex does not pass your shell environment to MCP servers by
-default. So put the settings in `~/.config/handiwork/mcp.env`:
+To install manually from the root of your Handiwork checkout instead, run
 
 ```bash
-mkdir -p ~/.config/handiwork && echo "HANDIWORK_HOME=/path/to/handiwork" > ~/.config/handiwork/mcp.env
+codex plugin marketplace add "$PWD" && codex plugin add handiwork@handiwork
 ```
+
+For a custom port or token, see [Settings](#settings). Preserve any existing entries in `~/.config/handiwork/mcp.env`.
 
 Without the plugin, add the server and the skill by hand:
 
 ```bash
-codex mcp add handiwork -- uv run --quiet --frozen --no-dev --project /path/to/handiwork/plugins/handiwork/server handiwork-mcp
+codex mcp add handiwork -- uv run --quiet --frozen --no-dev --project "$PWD/plugins/handiwork/server" handiwork-mcp
 ```
 
 ```bash
-mkdir -p ~/.agents/skills && ln -s /path/to/handiwork/plugins/handiwork/skills/handiwork ~/.agents/skills/handiwork
+mkdir -p ~/.agents/skills && ln -s "$PWD/plugins/handiwork/skills/handiwork" ~/.agents/skills/handiwork
 ```
 
 Codex cancels a tool call after 60 seconds by default. Every tool call returns within 55 seconds: a
@@ -105,6 +104,7 @@ Each setting comes whole from the first place that has it:
 1. The server's environment.
 2. `~/.config/handiwork/mcp.env`, or the file named by `HANDIWORK_CONFIG`.
 3. The core's `agent-core/.env` (only the port and the token).
+4. For a local core, the token file created by setup at `~/.config/handiwork/token` or in `HANDIWORK_CONFIG_DIR`.
 
 So a `HANDIWORK_TOKEN_FILE` in the environment beats a token saved in `mcp.env`.
 

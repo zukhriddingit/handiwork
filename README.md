@@ -23,11 +23,43 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 
 ## Install
 
+On an Apple silicon Mac running macOS 15 or later, paste this into Terminal. Keep the checkout after installation. Setup builds the app and offers to connect each coding agent it finds.
+
 ```bash
-git clone https://github.com/zukhriddingit/handiwork.git
-cd handiwork
-./install.sh
+git clone https://github.com/zukhriddingit/handiwork.git && cd handiwork && ./install.sh
 ```
+
+For your first run, choose **None** for the model and leave **Autopilot off**. Grant Accessibility and Screen Recording when prompted. Answer yes to the agents you want in **Step 6**. If you already did that, skip the commands below.
+
+### Connect Claude Code or Codex
+
+Already installed Handiwork? Run one of these in Terminal from any folder. The corresponding CLI must be on your PATH.
+
+**Claude Code**
+
+```bash
+handiwork connect claude
+```
+
+**Codex**
+
+```bash
+handiwork connect codex
+```
+
+**Both** (connect every supported CLI found on this Mac)
+
+```bash
+handiwork connect
+```
+
+Start a **new agent session** and try this read-only check.
+
+> Use Handiwork's status tool and list my saved tasks. Don't open an app or run a task.
+
+If the command is missing, reopen Terminal after setup. Run `handiwork doctor` to check the app and permissions. The standard install reads its local token automatically. [Manual plugin commands and other MCP clients](plugins/handiwork/README.md)
+
+### What setup does
 
 `install.sh` checks your Mac, builds the menu-bar app into `~/Applications/Handiwork.app`, and installs the `handiwork` command. Then `handiwork setup` walks you through the rest. It first creates the private API token, then:
 1. **Model.** Press Return on a new install to choose **None**. You can record a task by showing it and replay it locally without an API key. For learning from a prompt or repairing a changed step, choose Anthropic, OpenAI or a model server on your Mac. Change this later with `handiwork model`. On an existing install, Return keeps your saved choice.
@@ -55,10 +87,7 @@ Ask in plain words, and the agent decides when Handiwork is the right tool:
 
 > With Handiwork, rotate the image open in Preview and export it as PNG.
 
-The agent sees whether a learned skill exists, runs it, and reads the result. If a step needs your approval, Handiwork waits for Space on your Mac, and the agent tells you so. To connect an agent later:
-- `handiwork connect claude`;
-- `handiwork connect codex`;
-- `handiwork connect print` prints the MCP settings for any other client (Cursor, Gemini CLI, …).
+The agent sees whether a learned skill exists, runs it, and reads the result. If a step needs your approval, Handiwork waits for Space on your Mac, and the agent tells you so. [Connect Claude Code or Codex](#connect-claude-code-or-codex) or run `handiwork connect print` to see the MCP settings for another client.
 
 ### From Terminal
 
