@@ -13,13 +13,16 @@ public final class HUDModel {
     public var content: Content = .hidden
     public var promptText = ""
     public var promptMode: InvokeMode = .act
+    let voice = PromptVoice()
     var replayOnly = false
     var search: ReplaySearch?
     var searchHint = ""
     var selectedMode: InvokeMode? {
         get { replayOnly ? nil : promptMode }
         set {
-            if replayOnly != (newValue == nil) { promptText = "" }
+            if selectedMode == newValue { return }
+            if replayOnly != (newValue == nil) || voice.needsReview { promptText = "" }
+            voice.reset()
             replayOnly = newValue == nil
             if let newValue { promptMode = newValue }
         }
@@ -34,6 +37,7 @@ struct CursorHUDView: View {
     let onSubmit: (InvokeMode, String) -> Void
     let onReplay: (SavedReplay) -> Void
     let onModeChange: () -> Void
+    let onTalk: () -> Void
     let onCancel: () -> Void
     /// The quick prompt is opened by a hotkey; typing must land in it without a click.
     @FocusState private var promptFocused: Bool
@@ -97,11 +101,13 @@ struct CursorHUDView: View {
                 onModeChange()
                 promptFocused = true
             }
-            TextField(model.replayOnly ? "Type or dictate a saved task…" : "Ask Handiwork…", text: $m.promptText)
+            TextField(model.replayOnly ? "Find a saved task…" : "Ask Handiwork…", text: $m.promptText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .focused($promptFocused)
+                .disabled(model.voice.busy)
                 .onSubmit {
+                    guard !model.voice.busy else { return }
                     if model.replayOnly {
                         if let task = model.search?.results(model.promptText).exact { onReplay(task) }
                         else { NSSound.beep() }
@@ -109,10 +115,44 @@ struct CursorHUDView: View {
                         onSubmit(model.promptMode, model.promptText)
                     }
                 }
-                .onExitCommand { onCancel() }
-            if model.replayOnly { replayResults }
+            if LocalSpeech.supported {
+                voiceRow
+            } else {
+                Label("Talk unavailable here. Type or use macOS Dictation.", systemImage: "mic.slash")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if model.replayOnly { replayResults.disabled(model.voice.busy) }
         }
         .onAppear { promptFocused = true }
+        .onExitCommand { onCancel() }
+        .onChange(of: model.voice.busy) { _, busy in if !busy { promptFocused = true } }
+    }
+
+    private var voiceRow: some View {
+        let voice = model.voice
+        return HStack(spacing: 8) {
+            if voice.state == .listening {
+                Button("Finish", systemImage: "stop.fill") { voice.finish() }.tint(.red)
+            } else if !voice.busy {
+                Button("Talk", systemImage: "mic") { onTalk() }
+                    .disabled(!model.promptText.isEmpty)
+                    .help("Clear the field to speak in US English. Review the text before sending.")
+            }
+            Group {
+                switch voice.state {
+                case .idle: Text(model.promptText.isEmpty ? "On-device speech · English (US)" : "Clear text to use Talk")
+                case .starting: Text("Preparing microphone…")
+                case .listening: Text(voice.partial.isEmpty ? "Listening…" : voice.partial)
+                case .finishing: Text("Finishing…")
+                case .review: Text(model.replayOnly ? "Check the name before preview." : "Return may send text and app context to your model.")
+                case .failed(let reason): Text(reason)
+                }
+            }.font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.head)
+            Spacer(minLength: 0)
+            if voice.busy { Button("Cancel") { voice.reset() }.keyboardShortcut(.cancelAction) }
+        }
+        .controlSize(.small)
+        .frame(height: 36, alignment: .leading)
     }
 
     private var replayResults: some View {

@@ -378,6 +378,12 @@ final class DaemonApp: NSObject, NSApplicationDelegate {
         overlay?.onPromptSubmit = { [weak core] mode, text in
             Task { await core?.invoke(mode: mode, prompt: text) }
         }
+        overlay?.onVoiceSubmit = { [weak core] mode, text, app in
+            Task {
+                guard let bundleID = app.bundleIdentifier, app.isActive else { return }
+                await core?.invoke(mode: mode, prompt: text, reviewedVoiceFor: (bundleID, app.processIdentifier))
+            }
+        }
         if shortcuts.doubleTapOption && !headless {
             core.onQuickPromptRequested = { [weak self] in self?.overlay?.openPrompt() }
         }
@@ -420,7 +426,7 @@ final class DaemonApp: NSObject, NSApplicationDelegate {
         ) { [weak core, weak overlay] note in
             let bundleID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? ""
             MainActor.assumeIsolated {
-                overlay?.dismissReplayOnAppChange()
+                overlay?.dismissPromptOnAppChange()
                 core?.noteAppActivated(bundleID: bundleID)
             }
         }

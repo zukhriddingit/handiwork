@@ -1643,7 +1643,8 @@ public final class DaemonCore {
     // MARK: - User invocation
 
     /// Sends `user_invoke` with a fresh observation (none for record modes).
-    public func invoke(mode: InvokeMode, prompt: String) async {
+    public func invoke(mode: InvokeMode, prompt: String,
+                       reviewedVoiceFor target: (bundleID: String, pid: pid_t)? = nil) async {
         let cursor = IPCPoint(deps.probe.cursorLocation())
         let connection = connectionGeneration
 
@@ -1652,6 +1653,11 @@ public final class DaemonCore {
         // core will either report BUSY or request its own fresh observation.
         let canPlan = mode == .act && coreHalo == .idle && session == nil && preview == nil
             && pendingActInvoke != connection
+        if let target {
+            guard !target.bundleID.isEmpty, target.pid > 0, target.bundleID == deps.observer.frontmostApp?.bundleID,
+                  !isRecording, session == nil, preview == nil,
+                  canPlan || mode == .guide || mode == .explain else { return }
+        }
         if canPlan { pendingActInvoke = connection }
         defer {
             if canPlan && pendingActInvoke == connection { pendingActInvoke = nil }
@@ -1667,6 +1673,14 @@ public final class DaemonCore {
             if let sequence { requests.removeValue(forKey: sequence) }
             return
         }
+        if let target {
+            guard target.bundleID == observation?.bundleID, target.pid == observation?.capturedPID,
+                  target.bundleID == deps.observer.frontmostApp?.bundleID,
+                  !isRecording, session == nil, preview == nil, !canPlan || coreHalo == .idle else {
+                if let sequence { requests.removeValue(forKey: sequence) }
+                return
+            }
+        }
         if let sequence {
             if var captured = observation, session == nil, preview == nil, coreHalo == .idle {
                 remember(&captured, sequence: sequence, focus: deps.probe.focus(at: nil))
@@ -1676,7 +1690,9 @@ public final class DaemonCore {
                 observation = nil
             }
         }
-        send(.userInvoke(UserInvokePayload(mode: mode, prompt: prompt, cursor: cursor, autopilot: autopilotAllowed, observation: observation)))
+        // Speech only drafts a command. Never redirect it or allow automatic execution.
+        send(.userInvoke(UserInvokePayload(mode: mode, prompt: prompt, cursor: cursor,
+                                           autopilot: target == nil && autopilotAllowed, observation: observation)))
     }
 
     /// Recording hotkey or menu command.

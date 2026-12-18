@@ -126,7 +126,18 @@ If Terminal cannot tell which copy of an app owns the window, bring your intende
 
 **Quick Prompt** (**⌃⌥Space**) asks Handiwork to do something in the app in front of you.
 
-In this branch, select **Replay** to search saved tasks for that app. Type a name or use [macOS Dictation](https://support.apple.com/guide/mac-help/use-dictation-mh40584/mac) in the field. Select a result to preview it. **Return** opens a preview only for a unique, exact name, ignoring capitalization, extra spaces and a trailing period. Check the steps and press **Space** to approve or **Esc** to cancel. This search stays on your Mac and keeps model repair off. Dictation follows your Mac’s speech and privacy settings.
+### Talk and Replay in Quick Prompt (experimental)
+
+Try this branch with a short task you have saved, such as “Style the title” in TextEdit. The new controls are available in a build of this branch and are separate from the v0.1.7 release.
+
+1. Bring the target app forward, press **Control + Option + Space** and choose **Replay**.
+2. Type the saved task name, or choose **Talk** with an empty field. Wait for **Listening**, speak the name, then choose **Finish**. The first time, approve Microphone if you want to use Talk, then reopen the prompt and choose Talk again.
+3. Check or edit the transcript. Select a result to preview the plan. **Return** previews a unique, exact name, ignoring capitalization, extra spaces and a trailing period. Partial speech cannot start a task.
+4. Read the steps. Press **Space** to approve or **Esc** to cancel. Replay uses saved values and leaves model repair off.
+
+**Talk** uses Apple's on-device US English speech recognition. It requires a build with Xcode 26 or newer, macOS 26 or later and installed speech assets. It is optional. If unavailable, type or use [macOS Dictation](https://support.apple.com/guide/mac-help/use-dictation-mh40584/mac), which follows your system’s own speech and privacy settings. Talk stops when you finish or cancel. After 30 seconds it discards the unfinished request.
+
+Talk also fills in **Act**, **Guide** and **Explain**. Pressing Return there may send text and the active app’s context, including screenshots, to your configured model. Voice commands entered with Talk request manual plan approval even when Autopilot is on. The speech code adapts [Skyfall](THIRD_PARTY_NOTICES.md). Handiwork does not send microphone audio or a continuous desktop feed to a model.
 
 ### The `handiwork` command
 
