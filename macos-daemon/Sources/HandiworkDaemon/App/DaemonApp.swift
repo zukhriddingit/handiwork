@@ -223,8 +223,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func selectReplay(_ item: NSMenuItem) {
-        guard let (choice, app) = item.representedObject as? (SavedReplay, NSRunningApplication),
-              choice.bundleID == app.bundleIdentifier, current(app) else { return }
+        guard let (choice, app) = item.representedObject as? (SavedReplay, NSRunningApplication) else { return }
+        previewReplay(choice, in: app)
+    }
+
+    func promptChoices(in app: NSRunningApplication) async throws -> [SavedReplay] {
+        guard current(app), let bundle = app.bundleIdentifier else { throw ReplayLibrary.Failure.unavailable }
+        let choices = try await library.list(for: bundle)
+        guard current(app) else { throw ReplayLibrary.Failure.changed }
+        return choices
+    }
+
+    func previewReplay(_ choice: SavedReplay, in app: NSRunningApplication) {
+        guard choice.bundleID == app.bundleIdentifier, current(app) else { return }
         Task { @MainActor in
             do {
                 try await library.start(choice) { self.current(app) }
@@ -353,6 +364,13 @@ final class DaemonApp: NSObject, NSApplicationDelegate {
                 item.menu = menu
                 let controller = StatusItemController(core: core, shortcuts: shortcuts, button: button, menu: menu)
                 controller.onQuickPrompt = { [weak self] in self?.overlay?.openPrompt() }
+                overlay?.onReplaySearch = { [weak controller] app in
+                    guard let controller else { throw ReplayLibrary.Failure.unavailable }
+                    return try await controller.promptChoices(in: app)
+                }
+                overlay?.onReplayChoice = { [weak controller] app, choice in
+                    controller?.previewReplay(choice, in: app)
+                }
                 statusController = controller
                 core.onStatusChange = { [weak controller] in controller?.refresh() }
             }
@@ -399,9 +417,12 @@ final class DaemonApp: NSObject, NSApplicationDelegate {
 
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak core] note in
+        ) { [weak core, weak overlay] note in
             let bundleID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? ""
-            MainActor.assumeIsolated { core?.noteAppActivated(bundleID: bundleID) }
+            MainActor.assumeIsolated {
+                overlay?.dismissReplayOnAppChange()
+                core?.noteAppActivated(bundleID: bundleID)
+            }
         }
 
         eventLoop = Task { [weak core] in

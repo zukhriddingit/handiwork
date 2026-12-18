@@ -13,6 +13,17 @@ public final class HUDModel {
     public var content: Content = .hidden
     public var promptText = ""
     public var promptMode: InvokeMode = .act
+    var replayOnly = false
+    var search: ReplaySearch?
+    var searchHint = ""
+    var selectedMode: InvokeMode? {
+        get { replayOnly ? nil : promptMode }
+        set {
+            if replayOnly != (newValue == nil) { promptText = "" }
+            replayOnly = newValue == nil
+            if let newValue { promptMode = newValue }
+        }
+    }
 
     public init() {}
 }
@@ -21,6 +32,8 @@ public final class HUDModel {
 struct CursorHUDView: View {
     let model: HUDModel
     let onSubmit: (InvokeMode, String) -> Void
+    let onReplay: (SavedReplay) -> Void
+    let onModeChange: () -> Void
     let onCancel: () -> Void
     /// The quick prompt is opened by a hotkey; typing must land in it without a click.
     @FocusState private var promptFocused: Bool
@@ -72,20 +85,58 @@ struct CursorHUDView: View {
     private var prompt: some View {
         @Bindable var m = model
         VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $m.promptMode) {
-                Text("Act").tag(InvokeMode.act)
-                Text("Guide").tag(InvokeMode.guide)
-                Text("Explain").tag(InvokeMode.explain)
+            Picker("", selection: $m.selectedMode) {
+                Text("Act").tag(InvokeMode?.some(.act))
+                Text("Guide").tag(InvokeMode?.some(.guide))
+                Text("Explain").tag(InvokeMode?.some(.explain))
+                Text("Replay").tag(InvokeMode?.none)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            TextField("Ask Handiwork…", text: $m.promptText)
+            .onChange(of: model.replayOnly) { _, _ in
+                onModeChange()
+                promptFocused = true
+            }
+            TextField(model.replayOnly ? "Type or dictate a saved task…" : "Ask Handiwork…", text: $m.promptText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .focused($promptFocused)
-                .onSubmit { onSubmit(model.promptMode, model.promptText) }
+                .onSubmit {
+                    if model.replayOnly {
+                        if let task = model.search?.results(model.promptText).exact { onReplay(task) }
+                        else { NSSound.beep() }
+                    } else {
+                        onSubmit(model.promptMode, model.promptText)
+                    }
+                }
                 .onExitCommand { onCancel() }
+            if model.replayOnly { replayResults }
         }
         .onAppear { promptFocused = true }
+    }
+
+    private var replayResults: some View {
+        let hits = model.search?.results(model.promptText)
+        return VStack(alignment: .leading, spacing: 7) {
+            Divider()
+            Text(model.searchHint).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if let hits {
+                if hits.matches.isEmpty { Text("No matching tasks in this app.").font(.callout) }
+                ForEach(Array(hits.matches.prefix(3).enumerated()), id: \.offset) { _, task in
+                    Button { onReplay(task) } label: {
+                        HStack {
+                            Image(systemName: "play.circle")
+                            Text(task.title).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            if task == hits.exact { Image(systemName: "return") }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(task.title)
+                }
+                Spacer(minLength: 0)
+                Text(hits.matches.count > 3 ? "Showing 3 of \(hits.matches.count). Keep typing to narrow." :
+                        "Choose to preview · Space approves · Esc cancels")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.frame(height: 132, alignment: .topLeading)
     }
 }

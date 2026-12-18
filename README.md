@@ -126,6 +126,8 @@ If Terminal cannot tell which copy of an app owns the window, bring your intende
 
 **Quick Prompt** (**⌃⌥Space**) asks Handiwork to do something in the app in front of you.
 
+In this branch, select **Replay** to search saved tasks for that app. Type a name or use [macOS Dictation](https://support.apple.com/guide/mac-help/use-dictation-mh40584/mac) in the field. Select a result to preview it. **Return** opens a preview only for a unique, exact name, ignoring capitalization, extra spaces and a trailing period. Check the steps and press **Space** to approve or **Esc** to cancel. This search stays on your Mac and keeps model repair off. Dictation follows your Mac’s speech and privacy settings.
+
 ### The `handiwork` command
 
 | Command | What it does |
