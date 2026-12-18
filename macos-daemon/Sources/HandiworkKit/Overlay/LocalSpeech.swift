@@ -67,6 +67,20 @@ enum LocalSpeech {
             analyzer = SpeechAnalyzer(modules: [module])
         }
 
+        // AVAudioConverter can request data repeatedly in one synchronous conversion.
+        // Only one callback can take the tap buffer, which never outlives append.
+        private final class OneBuffer: @unchecked Sendable {
+            private let lock = NSLock()
+            private var source: AVAudioPCMBuffer?
+            init(_ source: AVAudioPCMBuffer) { self.source = source }
+            func take() -> AVAudioPCMBuffer? {
+                lock.withLock {
+                    defer { source = nil }
+                    return source
+                }
+            }
+        }
+
         // The tap's buffer belongs to the audio engine. Only enqueue owned PCM.
         func append(_ source: AVAudioPCMBuffer) {
             let output = converter.outputFormat
@@ -76,11 +90,11 @@ enum LocalSpeech {
                 input.finish(throwing: VoiceError("Unable to allocate microphone audio."))
                 return
             }
-            var sent = false
+            let inputBuffer = OneBuffer(source)
             let status = converter.convert(to: buffer, error: nil) { _, result in
-                result.pointee = sent ? .noDataNow : .haveData
-                defer { sent = true }
-                return sent ? nil : source
+                let pcm = inputBuffer.take()
+                result.pointee = pcm == nil ? .noDataNow : .haveData
+                return pcm
             }
             if status == .error {
                 input.finish(throwing: VoiceError("Microphone conversion failed."))
