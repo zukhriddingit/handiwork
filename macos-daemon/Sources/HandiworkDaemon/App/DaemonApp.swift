@@ -378,10 +378,12 @@ final class DaemonApp: NSObject, NSApplicationDelegate {
         overlay?.onPromptSubmit = { [weak core] mode, text in
             Task { await core?.invoke(mode: mode, prompt: text) }
         }
-        overlay?.onVoiceSubmit = { [weak core] mode, text, app in
+        overlay?.canWatchWindow = { [weak core] in core?.canWatchWindow == true }
+        overlay?.onReviewedSubmit = { [weak core] mode, text, app, window in
             Task {
                 guard let bundleID = app.bundleIdentifier, app.isActive else { return }
-                await core?.invoke(mode: mode, prompt: text, reviewedVoiceFor: (bundleID, app.processIdentifier))
+                await core?.invoke(mode: mode, prompt: text, reviewedVoiceFor: (bundleID, app.processIdentifier),
+                                   expectedWindow: window)
             }
         }
         if shortcuts.doubleTapOption && !headless {

@@ -18,7 +18,8 @@ public final class OverlayWindowController: OverlayPresenting {
 
     /// Called when the user submits the quick prompt.
     public var onPromptSubmit: (@MainActor (InvokeMode, String) -> Void)?
-    public var onVoiceSubmit: (@MainActor (InvokeMode, String, NSRunningApplication) -> Void)?
+    public var onReviewedSubmit: (@MainActor (InvokeMode, String, NSRunningApplication, UInt32?) -> Void)?
+    public var canWatchWindow: @MainActor () -> Bool = { false }
     public var onReplaySearch: (@MainActor (NSRunningApplication) async throws -> [SavedReplay])?
     public var onReplayChoice: (@MainActor (NSRunningApplication, SavedReplay) -> Void)?
     private var promptApp: NSRunningApplication?
@@ -111,7 +112,7 @@ public final class OverlayWindowController: OverlayPresenting {
     }
 
     public func showFlightPath(_ preview: FlightPathPreviewPayload, confirmBar: ConfirmBar?) {
-        if hudModel.content == .prompt && (hudModel.replayOnly || hudModel.voice.busy || hudModel.voice.needsReview) {
+        if hudModel.content == .prompt && (hudModel.liveMode || hudModel.replayOnly || hudModel.voice.busy || hudModel.voice.needsReview) {
             closePrompt()
         }
         if model.preview?.planID != preview.planID { model.previewSince = Date() }
@@ -178,6 +179,8 @@ public final class OverlayWindowController: OverlayPresenting {
     /// Opens the quick-prompt input at the cursor. The HUD becomes key without activating Handiwork, so
     /// the user's app stays frontmost.
     public func openPrompt() {
+        hudModel.live.stop()
+        hudModel.liveMode = false
         hudModel.voice.reset()
         promptApp = NSWorkspace.shared.frontmostApplication
         promptAnchor = model.mapper.cgPoint(fromAppKit: NSEvent.mouseLocation)
@@ -220,6 +223,10 @@ public final class OverlayWindowController: OverlayPresenting {
             guard let self, self.hudModel.content == .prompt else { return }
             self.place(anchor: self.promptAnchor)
         }
+        if hudModel.liveMode {
+            hudModel.live.configure(promptApp, allowed: canWatchWindow)
+            return
+        }
         guard hudModel.replayOnly else { return }
         hudModel.searchHint = "Reopen Quick Prompt in the target app."
         guard let app = promptApp, app.isActive, let bundle = app.bundleIdentifier,
@@ -256,6 +263,8 @@ public final class OverlayWindowController: OverlayPresenting {
     }
 
     public func closePrompt() {
+        hudModel.live.stop()
+        hudModel.liveMode = false
         hudModel.voice.reset()
         lookup?.cancel()
         lookup = nil
@@ -268,14 +277,16 @@ public final class OverlayWindowController: OverlayPresenting {
     }
 
     private func submitPrompt(mode: InvokeMode, text: String) {
-        guard hudModel.content == .prompt, !hudModel.replayOnly, !hudModel.voice.busy else { return }
-        let spoken = hudModel.voice.needsReview
+        guard hudModel.content == .prompt, hudModel.liveMode || !hudModel.replayOnly, !hudModel.voice.busy else { return }
+        let reviewed = hudModel.voice.needsReview || hudModel.liveMode
+        let window = hudModel.live.reviewedWindow
+        if hudModel.liveMode && (window == nil || mode != .act) { NSSound.beep(); return }
         let app = promptApp
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         closePrompt()
-        if spoken {
+        if reviewed {
             guard !trimmed.isEmpty, let app, app.isActive else { return }
-            onVoiceSubmit?(mode, trimmed, app)
+            onReviewedSubmit?(mode, trimmed, app, window)
             return
         }
         guard !trimmed.isEmpty || mode == .explain else { return }

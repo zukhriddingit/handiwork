@@ -47,11 +47,11 @@ public struct ReplayLibrary: Sendable {
     let endpoint: URL
     private let session: URLSession
 
-    public init(endpoint: URL = IPCClient.urlFromEnvironment()) {
+    public init(endpoint: URL = IPCClient.urlFromEnvironment(), timeout: TimeInterval = 3) {
         self.endpoint = endpoint
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 3
-        config.timeoutIntervalForResource = 5
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = timeout + 2
         config.httpShouldSetCookies = false
         config.urlCache = nil
         config.connectionProxyDictionary = [:]
@@ -68,6 +68,7 @@ public struct ReplayLibrary: Sendable {
     }
 
     static func request(_ endpoint: URL, bundleID: String? = nil, skillID: String? = nil, body: Data? = nil,
+                        live: Bool = false,
                         environment: [String: String] = ProcessInfo.processInfo.environment) throws -> URLRequest {
         guard var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               let scheme = url.scheme, ["ws", "wss"].contains(scheme),
@@ -77,10 +78,10 @@ public struct ReplayLibrary: Sendable {
             throw Failure.unavailable
         }
         url.scheme = scheme == "ws" ? "http" : "https"
-        url.path = body == nil ? "/api/skills" : "/api/runs"
+        url.path = live ? "/api/live" : (body == nil ? "/api/skills" : "/api/runs")
         url.fragment = nil
         url.queryItems = nil
-        if body == nil {
+        if !live && body == nil {
             guard let bundleID, !bundleID.isEmpty else { throw Failure.unavailable }
             var fields = [URLQueryItem(name: "summary", value: "true"),
                           URLQueryItem(name: "bundle_id", value: bundleID)]
@@ -91,6 +92,7 @@ public struct ReplayLibrary: Sendable {
         }
         guard let target = url.url else { throw Failure.unavailable }
         request.url = target
+        if live { request.timeoutInterval = body == nil ? 3 : 17 }
         if let body {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -110,6 +112,20 @@ public struct ReplayLibrary: Sendable {
     static func entries(_ data: Data, for bundle: String) throws -> [SavedReplay] {
         // Older cores may ignore the query. Always enforce app scope locally too.
         try JSONDecoder().decode([SavedReplay].self, from: data).filter { $0.bundleID == bundle }
+    }
+
+    func liveDestination() async throws -> LiveDestination {
+        let data = try await send(Self.request(endpoint, live: true), expected: 200)
+        return try JSONDecoder().decode(LiveDestination.self, from: data)
+    }
+
+    func analyze(_ frame: LiveFrame) async throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let request = try Self.request(endpoint, body: encoder.encode(frame), live: true)
+        let data = try await send(request, expected: 200)
+        struct Answer: Decodable { let answer: String }
+        return try JSONDecoder().decode(Answer.self, from: data).answer
     }
 
     public func list(for bundle: String, skillID: String? = nil) async throws -> [SavedReplay] {

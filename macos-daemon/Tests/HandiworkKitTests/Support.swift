@@ -312,6 +312,7 @@ final class FakeObserver: ObservationProviding {
     var frontmostApp: (bundleID: String, name: String?)? = ("com.example.editor", "Editor")
     var beforeObservation: (() async -> Void)?
     var observedPID = 1
+    var observedWindow: Int?
     var observeCalls: [(Set<ObserveInclude>, Int, Int)] = []
     var hash: String? = "abcdef0123456789"
     var snapshot = CursorSnapshot(bundleID: "com.example.app", appName: "Example", windowTitle: "Doc", hit: nil)
@@ -331,7 +332,7 @@ final class FakeObserver: ObservationProviding {
             cropB64: include.contains(.crop) ? "AAAA" : nil,
             cropFrame: include.contains(.crop) ? IPCRect(x: 0, y: 0, w: 512, h: 512) : nil,
             imageMediaType: include.isDisjoint(with: [.window, .crop]) ? nil : .jpeg,
-            screenScale: 1, cursor: IPCPoint(x: 1, y: 2), capturedPID: pid
+            screenScale: 1, cursor: IPCPoint(x: 1, y: 2), windowNumber: observedWindow, capturedPID: pid
         )
     }
 

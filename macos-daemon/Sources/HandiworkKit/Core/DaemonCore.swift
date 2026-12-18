@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 public enum DaemonInfo {
-    public static let version = "0.1.7"
+    public static let version = "0.2.0"
 }
 
 /// The daemon's brain: routes core messages, owns the plan/confirmation state machine, the local
@@ -1642,9 +1642,14 @@ public final class DaemonCore {
 
     // MARK: - User invocation
 
-    /// Sends `user_invoke` with a fresh observation (none for record modes).
+    public var canWatchWindow: Bool {
+        isConnected && !isRecording && session == nil && preview == nil && coreHalo == .idle
+    }
+
+    /// Sends a user invocation with a fresh observation (none for record modes).
     public func invoke(mode: InvokeMode, prompt: String,
-                       reviewedVoiceFor target: (bundleID: String, pid: pid_t)? = nil) async {
+                       reviewedVoiceFor target: (bundleID: String, pid: pid_t)? = nil,
+                       expectedWindow: UInt32? = nil) async {
         let cursor = IPCPoint(deps.probe.cursorLocation())
         let connection = connectionGeneration
 
@@ -1675,6 +1680,7 @@ public final class DaemonCore {
         }
         if let target {
             guard target.bundleID == observation?.bundleID, target.pid == observation?.capturedPID,
+                  expectedWindow == nil || observation?.windowNumber == expectedWindow.map(Int.init),
                   target.bundleID == deps.observer.frontmostApp?.bundleID,
                   !isRecording, session == nil, preview == nil, !canPlan || coreHalo == .idle else {
                 if let sequence { requests.removeValue(forKey: sequence) }

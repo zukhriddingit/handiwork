@@ -96,15 +96,17 @@ public struct ScreenCropper: Sendable {
     /// Full window image, downscaled so width <= 1280 px. `frame` is the window frame in points.
     /// With `byRegion` (sheets, see `WindowCapture`) the image is the region of the display that
     /// `frame` covers, with Handiwork's own windows left out, and `windowID` is not used.
-    public func captureWindow(windowID: UInt32, frame: CGRect, scale: CGFloat, byRegion: Bool = false) async -> CapturedImage? {
+    public func captureWindow(windowID: UInt32, frame: CGRect, scale: CGFloat, byRegion: Bool = false,
+                              expectedPID: pid_t? = nil) async -> CapturedImage? {
         guard permission(), frame.width > 0, frame.height > 0 else { return nil }
         let quality = jpegQuality
         let deadline = ContinuousClock.now + timeout
         guard let content = await Self.result(until: deadline, start: requestContent) else { return nil }
-        if byRegion {
+        if byRegion && expectedPID == nil {
             return await captureRegion(frame: frame, content: content, until: deadline)
         }
-        guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
+        guard !byRegion, let window = content.windows.first(where: { $0.windowID == windowID }),
+              expectedPID == nil || window.owningApplication?.processID == expectedPID else {
             HandiworkLog.info("window \(windowID) is not in the shareable content")
             return nil
         }
