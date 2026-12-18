@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from handiwork_core import paths
+from handiwork_core.compiler.skill_compiler import replay_bindings
 from handiwork_core.compiler.skill_schema import Skill
 
 
@@ -146,9 +147,13 @@ class Store:
         return Skill.model_validate_json(row["document"]).root, json.loads(row["context"]), row["task_id"]
 
     def match(self, bundle, prompt, window_title=None):
+        item, _ = self.match_with_values(bundle, prompt, window_title)
+        return item
+
+    def match_with_values(self, bundle, prompt, window_title=None):
         query = terms(prompt)
         if not query:
-            return None
+            return None, None
         rows = self.db.execute(
             """
             SELECT s.* FROM skill_search f JOIN skills s ON s.rowid=f.rowid
@@ -166,13 +171,17 @@ class Store:
                     SequenceMatcher(None, a, b).ratio(), len(set(a) & set(b)) / max(1, len(set(a) | set(b)))
                 )
 
-            similarity = max(
-                (score(t) for t in item[0]["intent_triggers"] if not opposed(prompt, t)), default=0
-            )
-            rank = (similarity, item[0].get("window_context") == window_title)
-            if similarity >= 0.80 and (best is None or rank > best[0]):
-                best = rank, item
-        return best[1] if best else None
+            for trigger in item[0]["intent_triggers"]:
+                if opposed(prompt, trigger):
+                    continue
+                similarity = score(trigger)
+                rank = (similarity, item[0].get("window_context") == window_title)
+                if similarity < 0.80 or (best and rank <= best[0]):
+                    continue
+                values = replay_bindings(trigger, item[1].get("defaults", {}), prompt)
+                if values is not None:
+                    best = rank, item, values
+        return (best[1], best[2]) if best else (None, None)
 
     def skills(self, *, summary=False, skill_id=None, bundle_id=None):
         # Extract only the fields the picker needs inside SQLite. Avoid decoding, sending,

@@ -3143,6 +3143,51 @@ def _tokens(text):
     return raw, [t.strip(PUNCT + "\"'").casefold() for t in raw]
 
 
+def replay_bindings(trigger, defaults, prompt):
+    """Prove the request keeps the fixed parts of this particular trigger.
+
+    Similarity is useful for finding candidates. It cannot authorize a changed
+    button, shortcut, track, destination, or order of operations. Reconstruct
+    the request with only the substitutions the executor can actually make.
+    """
+    values = bind_parameters({"intent_triggers": [trigger]}, defaults, prompt)
+    if values is None:
+        return None
+
+    def words(text):
+        # Preserve symbols and decimal points, including standalone calculator keys.
+        text = re.sub(r"(?<=\w)[.!?]$", "", text.strip().casefold())
+        return text.removeprefix("please ").split()
+
+    expected = words(trigger)
+    if values != defaults:
+        _, original = _tokens(trigger)
+        edits = []
+        for key, old in defaults.items():
+            if values[key] == old:
+                continue
+            _, part = _tokens(str(old))
+            spans = [i for i in range(len(original)) if part and original[i:i + len(part)] == part]
+            if len(spans) != 1:
+                return None
+            edits.append((spans[0], spans[0] + len(part), str(values[key])))
+        tokens, _ = _tokens(trigger)
+        boundary = len(tokens)
+        for start, end, value in sorted(edits, reverse=True):
+            if end > boundary:
+                return None
+            tokens[start:end] = [value]
+            boundary = start
+        expected = words(" ".join(tokens))
+
+    actual = words(prompt)
+    # Permit an article after a toggle verb without dropping terms in control names.
+    for tokens in (expected, actual):
+        if tokens[:3] in (["turn", "on", "the"], ["turn", "off", "the"]):
+            del tokens[2]
+    return values if expected == actual else None
+
+
 def bind_parameters(skill, defaults, prompt):
     """Parameter values for a new request, read by lining it up with the wording the skill was
     learned from. "named handiwork_reports" in the trigger and "named qp_folder" in the request

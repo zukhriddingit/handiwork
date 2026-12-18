@@ -22,7 +22,6 @@ from handiwork_core.compiler.skill_compiler import (
     SelectedField,
     Trace,
     ancestor_ids,
-    bind_parameters,
     compile_trace,
     compress,
     contains,
@@ -2939,21 +2938,17 @@ class Run:
             explicit = bool(o.get("skill_id"))
             item = self.store.lookup(self.bundle, o.get("skill_id") or o["task_id"], explicit)
             if not item and not explicit and (interactive or o.get("match_skill")):
-                item = self.store.match(self.bundle, o["prompt"], self.obs.get("window_title"))
+                item, values = self.store.match_with_values(
+                    self.bundle, o["prompt"], self.obs.get("window_title")
+                )
                 if item:
-                    values = bind_parameters(item[0], item[1].get("defaults", {}), o["prompt"])
                     log_event(
                         "skill_match",
                         run_id=self.result["run_id"],
                         skill_id=item[0]["skill_id"],
                         parameters=values,
                     )
-                    if values is None:
-                        # Similar wording, but a value we cannot place: replaying the old value
-                        # would do the wrong thing, so learn this request from scratch.
-                        item = None
-                    else:
-                        o["parameters"] = values | (o.get("parameters") or {})
+                    o["parameters"] = values | (o.get("parameters") or {})
             if item:
                 self.skill_origin = item[0].get("page_origin")
                 self.replaying_skill = True
