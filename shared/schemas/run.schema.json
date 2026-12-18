@@ -4,6 +4,25 @@
   "title": "Handiwork run API and benchmark rows",
   "description": "The REST contract between agent-core and its callers: eval-bench (POST http://127.0.0.1:18420/api/run, which blocks until the run ends) and harness integrations such as the handiwork MCP server (POST /api/runs, which returns at once; GET /api/runs/{run_id}; POST /api/runs/{run_id}/abort; POST /api/record/start and /stop). Also the row format of eval-bench/results/runs.jsonl.",
   "$defs": {
+    "live_frame": {
+      "description": "Authenticated POST /api/live. A single opt-in window observation for a read-only answer. No execution authority.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model", "jpeg", "question", "previous"],
+      "properties": {
+        "provider": {"enum": ["local", "anthropic", "openai"]},
+        "model": {"type": "string", "minLength": 1, "maxLength": 256},
+        "jpeg": {"type": "string", "minLength": 4, "maxLength": 1500000},
+        "question": {"type": "string", "maxLength": 1000},
+        "previous": {"type": "string", "maxLength": 400}
+      }
+    },
+    "live_answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer"],
+      "properties": {"answer": {"type": "string", "minLength": 1, "maxLength": 400}}
+    },
     "arm": {
       "enum": [
         "arm_a_pure_vlm",

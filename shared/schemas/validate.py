@@ -52,6 +52,8 @@ def problems(v: Draft202012Validator, doc: object, label: str) -> list[str]:
 def check_fixtures() -> list[str]:
     out: list[str] = []
     fx = HERE / "fixtures"
+    for name, value in json.loads((fx / "live_examples.json").read_text()).items():
+        out += problems(validator("run.schema.json#/$defs/" + name), value, name)
 
     ipc = validator("ipc.schema.json")
     seen = set()

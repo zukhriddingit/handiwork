@@ -1,5 +1,6 @@
 import os
 
+import httpx
 from openai import AsyncOpenAI
 
 from handiwork_core.vlm.openai import OpenAIProvider
@@ -16,5 +17,8 @@ class LocalProvider(OpenAIProvider):
 
     def new_client(self):
         return AsyncOpenAI(
-            base_url=os.getenv("LOCAL_VLM_URL") or "http://127.0.0.1:8080/v1", api_key="local", max_retries=0
+            base_url=os.getenv("LOCAL_VLM_URL") or "http://127.0.0.1:8080/v1",
+            api_key="local",
+            max_retries=0,
+            http_client=httpx.AsyncClient(trust_env=False, follow_redirects=False),
         )
