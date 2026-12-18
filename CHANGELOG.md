@@ -9,6 +9,10 @@ All notable changes to Handiwork. The format follows [Keep a Changelog](https://
 - **Talk** drafts editable text with optional on-device US English speech on supported macOS 26 systems built with Xcode 26 or newer.
 - **Replay** finds saved tasks for the current app and previews a local run without model repair.
 
+### Fixed
+- A saved task for “Click the 7 button once” could be selected when you asked for 8. Automatic matching now checks the requested wording against the task after substituting its known parameters. Changing a fixed target or the order of steps requires a new plan. Some paraphrases will need an explicit selection in Replay.
+- A local model can use a shorter answer for a request such as “Click the Export button once” when exactly one named button matches. The proposed control must match that button and still passes through the normal checks.
+
 ## [0.1.7] - 2026-12-15
 
 ### Fixed

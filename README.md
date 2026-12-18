@@ -137,6 +137,14 @@ If Terminal cannot tell which copy of an app owns the window, bring your intende
 
 Live checks one window roughly twice a second and sends changed snapshots as the model becomes available. It can miss brief changes and answers may lag or be wrong. A new question requests a fresh image. **Stop** ends the session. Changing apps or windows also stops it. Each session lasts at most 90 seconds or 30 local requests or six hosted requests, whichever applies first. There is no automatic sharing when you reopen Live.
 
+**Try a local model.** With `uv` installed, run this in a separate Terminal and leave it open. The first run downloads several GB. Use a Mac with enough spare unified memory. We tested on a 24 GB Mac.
+
+```bash
+uvx --from mlx-vlm==0.8.0 mlx_vlm.server --model mlx-community/Qwen3.5-9B-4bit --host 127.0.0.1 --port 18791 --max-tokens 360
+```
+
+In `handiwork model`, choose **A model server on this Mac**, enter `http://127.0.0.1:18791/v1` and use `mlx-community/Qwen3.5-9B-4bit` for the model name. Local calls time out after eight seconds. A cold start or complex task may exceed that limit. Wait for the model to load, then reopen Live. Try a direct request such as “Click the 7 button once” in Calculator. Use **Replay** to select a saved task by name if you rephrase it.
+
 ### Talk and Replay in Quick Prompt (experimental)
 
 Try a short task you have saved, such as “Style the title” in TextEdit.
