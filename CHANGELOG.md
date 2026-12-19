@@ -2,6 +2,17 @@
 
 All notable changes to Handiwork. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-18
+
+### Added
+- Quick Prompt has an experimental Live view for questions about one changing Mac window. Start a bounded session with an explicit model. Use **Plan task…** to end Live and review a separate command.
+- **Talk** drafts editable text with optional on-device US English speech on supported macOS 26 systems built with Xcode 26 or newer.
+- **Replay** finds saved tasks for the current app and previews a local run without model repair.
+
+### Fixed
+- A saved task for “Click the 7 button once” could be selected when you asked for 8. Automatic matching now checks the requested wording against the task after substituting its known parameters. Changing a fixed target or the order of steps requires a new plan. Some paraphrases will need an explicit selection in Replay.
+- A local model can use a shorter answer for a request such as “Click the Export button once” when exactly one named button matches. The proposed control must match that button and still passes through the normal checks.
+
 ## [0.1.7] - 2026-12-15
 
 ### Fixed
@@ -101,6 +112,7 @@ The repository first went public on 2026-12-11 as "Deftly" and was renamed to Ha
 - Teaching a new task can fail. In eight fresh Shotcut trials across development builds, three produced a verified skill. All nine subsequent replays passed. One needed a model call for repair.
 - If a notification covers a target, Handiwork can stop before clicking. Interrupting a drag may leave a partial edit in the target app.
 
+[0.2.0]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.2.0
 [0.1.7]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.7
 [0.1.6]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.6
 [0.1.5]: https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.5

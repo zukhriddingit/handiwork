@@ -9,6 +9,53 @@ public struct CapturedImage: Sendable, Equatable {
     public var pixelSize: IPCSize
     /// Region shown, CoreGraphics global points.
     public var frame: IPCRect
+    var livePixels: WindowPixels?
+}
+
+/// Local comparison before lossy JPEG encoding. Only the opt-in Live capture
+/// requests pixels. These bytes never enter a request, log or saved skill.
+struct WindowPixels: Sendable, Equatable {
+    let width: Int
+    let rgba: [UInt8]
+
+    static func read(_ image: CGImage) -> Self? {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0, max(width, height) <= 1024 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(data: raw.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return ok ? Self(width: width, rgba: bytes) : nil
+    }
+
+    /// Ignore tiny rendering noise and a narrow vertical text insertion caret.
+    /// Do not use a global similarity percentage. One changed digit matters.
+    func looksSame(as other: Self) -> Bool {
+        guard width == other.width, width > 0, rgba.count == other.rgba.count,
+              rgba.count.isMultiple(of: 4) else { return false }
+        var left = width, right = -1, first = -1, last = -1, rows = 0
+        for i in stride(from: 0, to: rgba.count, by: 4) {
+            if abs(Int(rgba[i]) - Int(other.rgba[i])) < 16,
+               abs(Int(rgba[i + 1]) - Int(other.rgba[i + 1])) < 16,
+               abs(Int(rgba[i + 2]) - Int(other.rgba[i + 2])) < 16 { continue }
+            let x = i / 4 % width, y = i / 4 / width
+            left = min(left, x)
+            right = max(right, x)
+            // antialiasing can widen a caret to six pixels at a large font size
+            if right - left >= 6 { return false }
+            if first == -1 { first = y }
+            if y != last { rows += 1 }
+            last = y
+        }
+        let span = last - first + 1
+        return rows == 0 || ((8...80).contains(span) && rows * 5 >= span * 4 && span >= (right - left + 1) * 3)
+    }
 }
 
 public enum ImageEncoding {
@@ -96,15 +143,17 @@ public struct ScreenCropper: Sendable {
     /// Full window image, downscaled so width <= 1280 px. `frame` is the window frame in points.
     /// With `byRegion` (sheets, see `WindowCapture`) the image is the region of the display that
     /// `frame` covers, with Handiwork's own windows left out, and `windowID` is not used.
-    public func captureWindow(windowID: UInt32, frame: CGRect, scale: CGFloat, byRegion: Bool = false) async -> CapturedImage? {
+    public func captureWindow(windowID: UInt32, frame: CGRect, scale: CGFloat, byRegion: Bool = false,
+                              expectedPID: pid_t? = nil) async -> CapturedImage? {
         guard permission(), frame.width > 0, frame.height > 0 else { return nil }
         let quality = jpegQuality
         let deadline = ContinuousClock.now + timeout
         guard let content = await Self.result(until: deadline, start: requestContent) else { return nil }
-        if byRegion {
+        if byRegion && expectedPID == nil {
             return await captureRegion(frame: frame, content: content, until: deadline)
         }
-        guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
+        guard !byRegion, let window = content.windows.first(where: { $0.windowID == windowID }),
+              expectedPID == nil || window.owningApplication?.processID == expectedPID else {
             HandiworkLog.info("window \(windowID) is not in the shareable content")
             return nil
         }
@@ -120,7 +169,7 @@ public struct ScreenCropper: Sendable {
               let jpeg = ImageEncoding.jpegData(image, quality: quality) else { return nil }
         return CapturedImage(base64: jpeg.base64EncodedString(),
                              pixelSize: IPCSize(w: Double(image.width), h: Double(image.height)),
-                             frame: IPCRect(frame))
+                             frame: IPCRect(frame), livePixels: expectedPID == nil ? nil : WindowPixels.read(image))
     }
 
     private func captureRegion(frame: CGRect, content: SCShareableContent, until deadline: ContinuousClock.Instant) async -> CapturedImage? {

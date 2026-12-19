@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 public enum DaemonInfo {
-    public static let version = "0.1.7"
+    public static let version = "0.2.0"
 }
 
 /// The daemon's brain: routes core messages, owns the plan/confirmation state machine, the local
@@ -1642,8 +1642,14 @@ public final class DaemonCore {
 
     // MARK: - User invocation
 
-    /// Sends `user_invoke` with a fresh observation (none for record modes).
-    public func invoke(mode: InvokeMode, prompt: String) async {
+    public var canWatchWindow: Bool {
+        isConnected && !isRecording && session == nil && preview == nil && coreHalo == .idle
+    }
+
+    /// Sends a user invocation with a fresh observation (none for record modes).
+    public func invoke(mode: InvokeMode, prompt: String,
+                       reviewedVoiceFor target: (bundleID: String, pid: pid_t)? = nil,
+                       expectedWindow: UInt32? = nil) async {
         let cursor = IPCPoint(deps.probe.cursorLocation())
         let connection = connectionGeneration
 
@@ -1652,6 +1658,11 @@ public final class DaemonCore {
         // core will either report BUSY or request its own fresh observation.
         let canPlan = mode == .act && coreHalo == .idle && session == nil && preview == nil
             && pendingActInvoke != connection
+        if let target {
+            guard !target.bundleID.isEmpty, target.pid > 0, target.bundleID == deps.observer.frontmostApp?.bundleID,
+                  !isRecording, session == nil, preview == nil,
+                  canPlan || mode == .guide || mode == .explain else { return }
+        }
         if canPlan { pendingActInvoke = connection }
         defer {
             if canPlan && pendingActInvoke == connection { pendingActInvoke = nil }
@@ -1667,6 +1678,15 @@ public final class DaemonCore {
             if let sequence { requests.removeValue(forKey: sequence) }
             return
         }
+        if let target {
+            guard target.bundleID == observation?.bundleID, target.pid == observation?.capturedPID,
+                  expectedWindow == nil || observation?.windowNumber == expectedWindow.map(Int.init),
+                  target.bundleID == deps.observer.frontmostApp?.bundleID,
+                  !isRecording, session == nil, preview == nil, !canPlan || coreHalo == .idle else {
+                if let sequence { requests.removeValue(forKey: sequence) }
+                return
+            }
+        }
         if let sequence {
             if var captured = observation, session == nil, preview == nil, coreHalo == .idle {
                 remember(&captured, sequence: sequence, focus: deps.probe.focus(at: nil))
@@ -1676,7 +1696,9 @@ public final class DaemonCore {
                 observation = nil
             }
         }
-        send(.userInvoke(UserInvokePayload(mode: mode, prompt: prompt, cursor: cursor, autopilot: autopilotAllowed, observation: observation)))
+        // Speech only drafts a command. Never redirect it or allow automatic execution.
+        send(.userInvoke(UserInvokePayload(mode: mode, prompt: prompt, cursor: cursor,
+                                           autopilot: target == nil && autopilotAllowed, observation: observation)))
     }
 
     /// Recording hotkey or menu command.

@@ -14,7 +14,7 @@ def beta_request(request, model):
     content.append({"type": "text", "text": request.prompt})
     body = dict(
         model=model,
-        max_tokens=16000,
+        max_tokens=512 if request.context.get("purpose") == "live" else 16000,
         system=request.system,
         messages=[{"role": "user", "content": content}],
         output_config={

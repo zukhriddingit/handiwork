@@ -22,6 +22,7 @@ Include what you did, what happened, and the macOS version. A screen recording h
 | **The pointer does something you did not expect** | The plan is drawn before the pointer moves. Moving your mouse more than 18 points or pressing Esc aborts it, inside the app, without waiting for the core. |
 | **Screen text tries to instruct a coding agent** (prompt injection through `observe`) | `observe` returns a bounded, filtered summary. It leaves out text fields, tables, lists and browser chrome, and strips invisible and bidirectional control characters. Treat everything it returns as untrusted data. |
 | **Secrets in recordings** | Characters are never recorded while the focus is in a password field or anywhere Handiwork cannot read. |
+| **Live windows** | Live requires an explicit start and model choice. It checks the foreground process and window on each sample and skips sensitive apps. Window pixels can still include secrets. Live answers are untrusted plain text and have no action tools. Planning requires a separate user command and a fresh window check. Hosted providers may retain images, questions and the previous answer. |
 
 ## What Handiwork does not protect against
 

@@ -5,3 +5,6 @@ Handiwork began as PHANTOM, a final project for BU CAS CS 598 A1, "Agentic AI fo
 Everything" (Fall 2026), Team 7.
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The optional Mac speech input includes adapted Skyfall code by Owain Lewis.
+See THIRD_PARTY_NOTICES.md for the MIT license and attribution.

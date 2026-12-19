@@ -1,0 +1,12 @@
+{
+  "live_frame": {
+    "provider": "local",
+    "model": "test",
+    "jpeg": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAADAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKX//2Q==",
+    "question": "What shade is the window?",
+    "previous": ""
+  },
+  "live_answer": {
+    "answer": "Dark gray."
+  }
+}

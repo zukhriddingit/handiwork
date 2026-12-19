@@ -43,7 +43,7 @@ import Testing
         let field = FieldIdentityTests.field("first")
         probe.simulatedFocus = field
         let poster = RecordingPoster(probe: probe)
-        poster.afterPost = { event in
+        poster.afterPost = { [probe] event in
             if moves, case .key(_, true, _, "\t") = event {
                 // Deliver the AX change independently of the test suite's busy main actor.
                 let change = DispatchSemaphore(value: 0)

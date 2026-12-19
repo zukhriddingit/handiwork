@@ -12,11 +12,19 @@ public final class OverlayWindowController: OverlayPresenting {
     private var hudHosting: NSHostingView<CursorHUDView>?
     private var cursorTracker: Task<Void, Never>?
     private var screenObserver: NSObjectProtocol?
+    private var focusObserver: NSObjectProtocol?
     /// A click ripple starts when the pointer arrives: the glide time after the step is activated.
     private let pulseDelay: TimeInterval = RuntimeTuning(environment: ProcessInfo.processInfo.environment).glide + 0.02
 
     /// Called when the user submits the quick prompt.
     public var onPromptSubmit: (@MainActor (InvokeMode, String) -> Void)?
+    public var onReviewedSubmit: (@MainActor (InvokeMode, String, NSRunningApplication, UInt32?) -> Void)?
+    public var canWatchWindow: @MainActor () -> Bool = { false }
+    public var onReplaySearch: (@MainActor (NSRunningApplication) async throws -> [SavedReplay])?
+    public var onReplayChoice: (@MainActor (NSRunningApplication, SavedReplay) -> Void)?
+    private var promptApp: NSRunningApplication?
+    private var lookup: Task<Void, Never>?
+    private var promptAnchor: CGPoint = .zero
 
     public init() {
         model = OverlayModel(mapper: CoordinateMapper(screens: SystemScreens.current()))
@@ -24,10 +32,20 @@ public final class OverlayWindowController: OverlayPresenting {
         let hosting = NSHostingView(rootView: CursorHUDView(
             model: hudModel,
             onSubmit: { [weak self] mode, text in self?.submitPrompt(mode: mode, text: text) },
+            onReplay: { [weak self] choice in self?.selectReplay(choice) },
+            onModeChange: { [weak self] in self?.promptModeChanged() },
+            onTalk: { [weak self] in self?.talk() },
             onCancel: { [weak self] in self?.closePrompt() }
         ))
         hudHosting = hosting
         hud.contentView = hosting
+        focusObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: hud, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.hudModel.voice.busy == true { self?.closePrompt() }
+            }
+        }
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -94,6 +112,9 @@ public final class OverlayWindowController: OverlayPresenting {
     }
 
     public func showFlightPath(_ preview: FlightPathPreviewPayload, confirmBar: ConfirmBar?) {
+        if hudModel.content == .prompt && (hudModel.liveMode || hudModel.replayOnly || hudModel.voice.busy || hudModel.voice.needsReview) {
+            closePrompt()
+        }
         if model.preview?.planID != preview.planID { model.previewSince = Date() }
         model.lastSource = preview.source
         model.preview = preview
@@ -158,17 +179,79 @@ public final class OverlayWindowController: OverlayPresenting {
     /// Opens the quick-prompt input at the cursor. The HUD becomes key without activating Handiwork, so
     /// the user's app stays frontmost.
     public func openPrompt() {
+        hudModel.live.stop()
+        hudModel.liveMode = false
+        hudModel.voice.reset()
+        promptApp = NSWorkspace.shared.frontmostApplication
+        promptAnchor = model.mapper.cgPoint(fromAppKit: NSEvent.mouseLocation)
         hudModel.promptText = ""
         hudModel.content = .prompt
-        place(anchor: model.mapper.cgPoint(fromAppKit: NSEvent.mouseLocation))
+        promptModeChanged()
+        place(anchor: promptAnchor)
         hud.setAcceptsInput(true)
         hud.orderFrontRegardless()
         hud.makeKey()
         // SwiftUI focus can lag one layout pass behind; put the caret in the field directly too.
         DispatchQueue.main.async { [weak self] in
-            guard let self, let hosting = self.hudHosting, let field = Self.firstTextField(in: hosting) else { return }
+            guard let self, self.hudModel.content == .prompt, let hosting = self.hudHosting,
+                  let field = Self.firstTextField(in: hosting) else { return }
             self.hud.makeFirstResponder(field)
         }
+    }
+
+    public func dismissPromptOnAppChange() {
+        if hudModel.content == .prompt && promptApp?.isActive != true {
+            closePrompt()
+        }
+    }
+
+    private func talk() {
+        guard hudModel.content == .prompt, hudModel.promptText.isEmpty, hud.isKeyWindow,
+              promptApp?.isActive == true, let input = LocalSpeech.make() else { return }
+        hudModel.voice.start(input) { [weak self] text in
+            guard let self, self.hudModel.content == .prompt, self.hud.isKeyWindow,
+                  self.promptApp?.isActive == true else { return }
+            self.hudModel.promptText = text
+        }
+    }
+
+    private func promptModeChanged() {
+        lookup?.cancel()
+        hudModel.search = nil
+        guard hudModel.content == .prompt else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.hudModel.content == .prompt else { return }
+            self.place(anchor: self.promptAnchor)
+        }
+        if hudModel.liveMode {
+            hudModel.live.configure(promptApp, allowed: canWatchWindow)
+            return
+        }
+        guard hudModel.replayOnly else { return }
+        hudModel.searchHint = "Reopen Quick Prompt in the target app."
+        guard let app = promptApp, app.isActive, let bundle = app.bundleIdentifier,
+              let load = onReplaySearch else { return }
+        hudModel.searchHint = "Looking for saved tasks…"
+        lookup = Task { [weak self] in
+            do {
+                let tasks = try await load(app)
+                guard let self, !Task.isCancelled, app.isActive else { return }
+                self.hudModel.search = ReplaySearch(tasks, bundleID: bundle)
+                self.hudModel.searchHint = "\(app.localizedName ?? bundle) · Local replay · No model"
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.hudModel.searchHint = "Replay unavailable. Check Handiwork status."
+            }
+        }
+    }
+
+    private func selectReplay(_ choice: SavedReplay) {
+        guard hudModel.content == .prompt, hudModel.replayOnly, !hudModel.voice.busy,
+              let app = promptApp, app.isActive, app.bundleIdentifier == choice.bundleID,
+              hudModel.search?.results(hudModel.promptText).matches.prefix(3).contains(choice) == true
+        else { return }
+        closePrompt()
+        onReplayChoice?(app, choice)
     }
 
     private static func firstTextField(in view: NSView) -> NSTextField? {
@@ -180,14 +263,32 @@ public final class OverlayWindowController: OverlayPresenting {
     }
 
     public func closePrompt() {
+        hudModel.live.stop()
+        hudModel.liveMode = false
+        hudModel.voice.reset()
+        lookup?.cancel()
+        lookup = nil
+        promptApp = nil
+        hudModel.search = nil
+        hudModel.promptText = ""
         hudModel.content = .hidden
         hud.setAcceptsInput(false)
         hud.orderOut(nil)
     }
 
     private func submitPrompt(mode: InvokeMode, text: String) {
+        guard hudModel.content == .prompt, hudModel.liveMode || !hudModel.replayOnly, !hudModel.voice.busy else { return }
+        let reviewed = hudModel.voice.needsReview || hudModel.liveMode
+        let window = hudModel.live.reviewedWindow
+        if hudModel.liveMode && (window == nil || mode != .act) { NSSound.beep(); return }
+        let app = promptApp
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         closePrompt()
+        if reviewed {
+            guard !trimmed.isEmpty, let app, app.isActive else { return }
+            onReviewedSubmit?(mode, trimmed, app, window)
+            return
+        }
         guard !trimmed.isEmpty || mode == .explain else { return }
         onPromptSubmit?(mode, trimmed)
     }

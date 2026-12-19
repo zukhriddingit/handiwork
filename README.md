@@ -19,7 +19,9 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 - **Esc** cancels a plan;
 - a step it recognizes as sending, paying or deleting waits for you to press **Space**.
 
-> **[v0.1.7 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.1.7).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
+> **[v0.2.0 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.2.0).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
+
+**New in Quick Prompt** · [Live](#live-window-questions-experimental) can follow a changing window. [Talk and Replay](#talk-and-replay-in-quick-prompt-experimental) let you find a saved task by voice or text and run it locally.
 
 ## Install
 
@@ -126,6 +128,36 @@ If Terminal cannot tell which copy of an app owns the window, bring your intende
 
 **Quick Prompt** (**⌃⌥Space**) asks Handiwork to do something in the app in front of you.
 
+### Live window questions (experimental)
+
+1. Run `handiwork model` and explicitly select a vision model. Use a running, OpenAI-compatible local server on loopback with image and structured JSON support, or use a hosted model with your own key. Live is unavailable with None, Auto or a custom cloud gateway.
+2. Open Calculator and enter **144**. Press **Control + Option + Space** and choose **Live**. Type “What number is on the display?” or use **Talk** and review the transcript.
+3. Check the app and model. Choose **Start Live** for local inference or **Share with** the named cloud provider. Change the number in Calculator. The answer should update without another question. Type a follow-up and press **Return** to ask again.
+4. To do something, enter your own instruction and choose **Plan task…**. This ends Live and starts a separate **Act** request with the normal app context and model costs described below. Read each preview. Press **Space** to approve or **Esc** to cancel. If the run succeeds and Handiwork can save a skill, find it under **Replay**.
+
+Live checks one window roughly twice a second and sends changed snapshots as the model becomes available. It filters small changes such as a blinking text cursor. It can miss fine or brief changes and answers may lag or be wrong. A new question requests a fresh image. **Stop** ends the session. Changing apps or windows also stops it. Each session lasts at most 90 seconds or 30 local requests or six hosted requests, whichever applies first. There is no automatic sharing when you reopen Live.
+
+**Try a local model.** With `uv` installed, run this in a separate Terminal and leave it open. The first run downloads several GB. Use a Mac with enough spare unified memory. We tested on a 24 GB Mac.
+
+```bash
+uvx --from mlx-vlm==0.8.0 mlx_vlm.server --model mlx-community/Qwen3.5-9B-4bit --host 127.0.0.1 --port 18791 --max-tokens 360
+```
+
+In `handiwork model`, choose **A model server on this Mac**, enter `http://127.0.0.1:18791/v1` and use `mlx-community/Qwen3.5-9B-4bit` for the model name. Local calls time out after eight seconds. A cold start or complex task may exceed that limit. Wait for the model to load, then reopen Live. Try a direct request such as “Click the 7 button once” in Calculator. Use **Replay** to select a saved task by name if you rephrase it.
+
+### Talk and Replay in Quick Prompt (experimental)
+
+Try a short task you have saved, such as “Style the title” in TextEdit.
+
+1. Bring the target app forward, press **Control + Option + Space** and choose **Replay**.
+2. Type the saved task name, or choose **Talk** with an empty field. Wait for **Listening**, speak the name, then choose **Finish**. The first time, approve Microphone if you want to use Talk, then reopen the prompt and choose Talk again.
+3. Check or edit the transcript. Select a result to preview the plan. **Return** previews a unique, exact name, ignoring capitalization, extra spaces and a trailing period. Partial speech cannot start a task.
+4. Read the steps. Press **Space** to approve or **Esc** to cancel. Replay uses saved values and leaves model repair off.
+
+**Talk** uses Apple's on-device US English speech recognition. It requires a build with Xcode 26 or newer, macOS 26 or later and installed speech assets. It is optional. If unavailable, type or use [macOS Dictation](https://support.apple.com/guide/mac-help/use-dictation-mh40584/mac), which follows your system’s own speech and privacy settings. Talk stops when you finish or cancel. After 30 seconds it discards the unfinished request.
+
+Talk also fills in **Act**, **Guide** and **Explain**. Pressing Return there may send text and the active app’s context, including screenshots, to your configured model. Voice commands entered with Talk request manual plan approval even when Autopilot is on. The speech code adapts [Skyfall](THIRD_PARTY_NOTICES.md). Handiwork does not send microphone audio or a continuous desktop feed to a model.
+
 ### The `handiwork` command
 
 | Command | What it does |
@@ -180,7 +212,8 @@ Handiwork acts with your mouse and keyboard, so its brakes run inside the app on
   - the window's accessibility tree (control names and visible text);
   - your request.
 - **A replay that needs no repair sends nothing anywhere and costs nothing.** If a step broke because the app changed, the repair is a model call like the ones above. Choose a local model server, or none, if a replay must never leave your Mac.
-- **With a local model server, nothing leaves your Mac at all.**
+- **Live** sends a JPEG of the selected window, the current question and the previous answer to the model you approve. Hosted requests can cost money. Avoid sensitive content, including other tabs in that window. Handiwork keeps Live frames in memory only. The provider or local server may log requests. Stop cannot recall a request already sent.
+- **Local inference** stays on your Mac when your server runs locally and does not forward data. Verify how your server handles requests.
 - **On your Mac,** skills and memory live in `~/Library/Application Support/Handiwork/`.
   - A skill keeps the text you typed while teaching it, except in password fields. Other secrets you type, such as a one-time code or an API key in a normal field, are kept.
   - `handiwork skills show ID` lists exactly what a skill holds.

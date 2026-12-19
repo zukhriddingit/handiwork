@@ -62,6 +62,7 @@ PLIST_TEXT="$(cat <<EOF
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Talk in Quick Prompt turns your speech into editable text on this Mac. Recording starts when you choose Talk.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
@@ -71,13 +72,14 @@ EOF
 # codesign rewrites the binary, so compare a stamp of what went in rather than the bundle itself.
 # It lives outside the bundle: the signature seals everything in Contents.
 STAMP_FILE="$ROOT/build/.$NAME.stamp"
-STAMP="$( { shasum -a 256 < "$BIN"; printf '%s\n%s\n' "$PLIST_TEXT" "$SIGN_IDENTITY"; } | shasum -a 256 | cut -c1-64)"
+STAMP="$( { shasum -a 256 < "$BIN"; shasum -a 256 < "$ROOT/THIRD_PARTY_NOTICES.md"; printf '%s\n%s\n' "$PLIST_TEXT" "$SIGN_IDENTITY"; } | shasum -a 256 | cut -c1-64)"
 if [[ -x "$DEST" ]] && [[ "$(cat "$STAMP_FILE" 2>/dev/null)" == "$STAMP" ]] && codesign --verify "$APP" 2>/dev/null; then
   echo "build/$NAME.app is up to date."
 else
   rm -rf "$APP"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
   cp "$BIN" "$DEST"
+  cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
   printf '%s\n' "$PLIST_TEXT" > "$APP/Contents/Info.plist"
   if ! codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP" >/dev/null 2>&1; then
     echo "codesign failed with identity '$SIGN_IDENTITY'." >&2

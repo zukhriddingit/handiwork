@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
-from handiwork_core import __version__, paths
+from handiwork_core import __version__, live, paths
 from handiwork_core.compiler.skill_compiler import compile_recording
 from handiwork_core.compiler.skill_schema import ordered_steps
 from handiwork_core.contracts import (
@@ -150,6 +150,7 @@ class Service:
         self.store = Store(os.getenv("HANDIWORK_DB_PATH") or paths.default_db())
         self.benchmark_db = benchmark_database()
         self.router = Router(self.timeouts)
+        self.live_lock = asyncio.Lock()
         # locked() also covers queued guide continuations during a handoff.
         self.busy = asyncio.BoundedSemaphore(1)
         self.background = set()
@@ -686,6 +687,24 @@ def create_app():
                 raise HTTPException(503, "NO_DAEMON") from exc
             detail = "EMPTY_RECORDING" if str(exc) == "EMPTY_TRACE" else str(exc)
             raise HTTPException(422, detail) from exc
+
+    @app.get("/api/live")
+    async def live_destination():
+        return live.target(app.state.service.router) or {}
+
+    @app.post("/api/live", response_model=live.Answer)
+    async def live_frame(request: Request):
+        # FastAPI's default validation response can echo invalid input (including a frame).
+        try:
+            raw = bytearray()
+            async for part in request.stream():
+                if len(raw) + len(part) > 1_550_000:
+                    raise HTTPException(413, "Live request too large")
+                raw.extend(part)
+            frame = live.Frame.model_validate_json(raw)
+        except ValueError:
+            raise HTTPException(422, "Invalid Live frame") from None
+        return await live.answer(app.state.service, frame)
 
     @app.post("/api/observe")
     async def observe(request: ObserveRequest | None = None):
