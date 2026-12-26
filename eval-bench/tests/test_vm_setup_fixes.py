@@ -1,6 +1,8 @@
 """Setup fixes found in the VM on macOS 26: welcome sheets, Notes' search field, Calendar's
 menu names, TextEdit's save folder and a browser window that fits the guest screen."""
 
+from types import SimpleNamespace
+
 import yaml
 
 from harness import paths
@@ -64,7 +66,10 @@ def test_calendar_uses_the_macos_26_view_names():
     assert {"click_menu_item": {"process": "Calendar", "menu": "View", "item": "By Day"}} in task.prepare
 
 
-def test_textedit_and_preview_sheets_start_in_the_task_folder_and_are_restored():
+def test_textedit_and_preview_sheets_start_in_the_task_folder_and_are_restored(monkeypatch):
+    # The fake command runner never starts an app. Exercise every launch poll
+    # without waiting for TextEdit and Preview to appear on a real machine.
+    monkeypatch.setattr("harness.vm_macos.time", SimpleNamespace(sleep=lambda _: None))
     commands = []
     prefs = {}
 
