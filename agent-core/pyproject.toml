@@ -24,6 +24,8 @@ handiwork = "handiwork_core.cli:main"
 handiwork-core = "handiwork_core.__main__:main"
 
 [dependency-groups]
+# The Swift compatibility jobs only run shared/schemas/validate.py.
+schemas = ["jsonschema>=4.23", "referencing>=0.35"]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
