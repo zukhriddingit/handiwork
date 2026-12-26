@@ -320,8 +320,23 @@ def test_seed_orders_arms_without_reordering_replays():
     assert [i for arm, i in order(12) if arm == runner.ARM_C] == [1, 2, 3, 1, 2, 3]
 
 
+@pytest.fixture
+def recovery_clock(monkeypatch):
+    """Advance only the runner's polling clock. Leave the event loop and HTTP client alone."""
+    now = 100.0
+
+    async def sleep(seconds):
+        nonlocal now
+        assert seconds > 0
+        now += seconds
+
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(runner, "asyncio", SimpleNamespace(sleep=sleep))
+    return runner.time.monotonic
+
+
 @pytest.mark.asyncio
-async def test_recovery_survives_a_lost_status_reply():
+async def test_recovery_survives_a_lost_status_reply(recovery_clock):
     replies = iter([None, 202, 200])
 
     def status(request):
@@ -360,13 +375,14 @@ async def test_duplicate_export_with_correct_final_state(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_run_the_core_never_heard_of_was_not_started():
+async def test_a_run_the_core_never_heard_of_was_not_started(recovery_clock):
     """full-haiku-48: a run request never reached the core, which then answered 404 for 180 s, and
     the benchmark stopped. A core that keeps answering 404 never started the run; a 202 between
     means it is acting, and the wait goes on."""
     # Codex, round 31: once acknowledged (202), a run that turns unknown is no "not started".
     cases = (([404] * 50, False), ([404, 404, 202, 404, 200], True), ([202] + [404] * 60, None))
     for codes, started in cases:
+        start = recovery_clock()
         replies = iter(codes)
 
         def status(request, replies=replies):
@@ -378,6 +394,9 @@ async def test_a_run_the_core_never_heard_of_was_not_started():
             if started is None:
                 with pytest.raises(RuntimeError, match="could not establish completion"):
                     await runner.Runner._recover(subject, "test-id")
+                assert recovery_clock() - start >= subject.args.run_timeout_s
                 continue
             got = await runner.Runner._recover(subject, "test-id")
             assert (got is not None) is started
+            if not started:
+                assert recovery_clock() - start >= subject.not_started_s
