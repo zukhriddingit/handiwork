@@ -50,10 +50,10 @@ def no_host_commands(monkeypatch):
 @pytest.fixture
 def sandbox_server(loopback_allowed, monkeypatch):
     """The real sandbox server on an ephemeral localhost port."""
+    import httpx
+
     if not loopback_allowed:
         from types import SimpleNamespace
-
-        import httpx
 
         from harness.in_process import SandboxTransport
 
@@ -62,9 +62,15 @@ def sandbox_server(loopback_allowed, monkeypatch):
             monkeypatch.setattr(httpx, "post", client.post)
             yield SimpleNamespace(base_url="http://sandbox")
         return
-    srv = SandboxServer(port=0).start()
+    # shutdown() waits for the next serve_forever poll. Keep the server isolated
+    # per test without spending half a second tearing down each idle listener.
+    srv = SandboxServer(port=0).start(poll_interval=0.01)
     try:
-        yield srv
+        # Reuse one client per test. Requests to the loopback listener need no proxy.
+        with httpx.Client(trust_env=False) as client:
+            monkeypatch.setattr(httpx, "get", client.get)
+            monkeypatch.setattr(httpx, "post", client.post)
+            yield srv
     finally:
         srv.stop()
 
