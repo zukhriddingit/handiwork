@@ -34,9 +34,7 @@ jobs:
         run: "! grep -rn 'import XCTest' macos-daemon/Tests"
       - name: Schemas and fixtures
         run: make validate-schemas
-      - name: Swift daemon builds with no warnings
-        run: make build-swift
-      - name: Swift daemon tests and message contract
+      - name: Build Swift without warnings, run tests and check the message contract
         run: make test-swift
       - name: Python core
         run: make test-core
@@ -88,7 +86,5 @@ jobs:
           enable-cache: true
       - name: Swift version
         run: swift --version
-      - name: Swift daemon builds with no warnings
-        run: make build-swift
-      - name: Swift daemon tests and message contract
-        run: make test-swift
+      - name: Build Swift without warnings, run tests and check the message contract
+        run: make test-swift VALIDATE="uv run --project agent-core --locked --only-group schemas python shared/schemas/validate.py"
