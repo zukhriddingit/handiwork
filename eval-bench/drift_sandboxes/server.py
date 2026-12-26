@@ -346,8 +346,13 @@ class SandboxServer:
     def base_url(self) -> str:
         return f"http://{self.httpd.server_address[0]}:{self.port}"
 
-    def start(self) -> SandboxServer:
-        self._thread = threading.Thread(target=self.httpd.serve_forever, name="sandbox-server", daemon=True)
+    def start(self, *, poll_interval: float = 0.5) -> SandboxServer:
+        self._thread = threading.Thread(
+            target=self.httpd.serve_forever,
+            kwargs={"poll_interval": poll_interval},
+            name="sandbox-server",
+            daemon=True,
+        )
         self._thread.start()
         return self
 
