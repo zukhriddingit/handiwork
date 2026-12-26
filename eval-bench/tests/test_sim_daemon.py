@@ -346,7 +346,8 @@ async def test_over_the_wire_with_fake_core(sandbox_server, tmp_path, drift, loo
         assert d.violations == [] and all(ipc_problems(m) == [] for m in d.sent)
         # disconnect: the sim reconnects and says hello again
         before = d.connections
-        await d.disconnect()
+        # A missing TCP EOF must fail here, before the client's 10 s close timeout.
+        await asyncio.wait_for(d.disconnect(), timeout=5)
         await d.wait_connected(5, min_connections=before + 1)
     finally:
         await d.stop()
