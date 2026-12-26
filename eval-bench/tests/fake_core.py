@@ -47,6 +47,7 @@ from PIL import Image
 from referencing import Registry, Resource
 from websockets.frames import Opcode
 from websockets.http11 import Request
+from websockets.protocol import SEND_EOF
 from websockets.server import ServerProtocol
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "shared" / "schemas"
@@ -379,7 +380,12 @@ class FakeCore:
                             else:
                                 link.deliver(msg)
                 for d in proto.data_to_send():
-                    writer.write(d)
+                    # The server must half-close after its close frame. Writing
+                    # b"" instead leaves both peers waiting for the other to close.
+                    if d == SEND_EOF:
+                        writer.write_eof()
+                    else:
+                        writer.write(d)
                 await writer.drain()
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
