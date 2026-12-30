@@ -39,7 +39,7 @@ extension AbortReason {
         switch self {
         case .escape: .esc
         case .mouseDrift: .mouseJiggle
-        case .focusChanged, .consequential, .dropRefused: .focusChanged
+        case .focusChanged, .consequential, .dropRefused, .targetMoved: .focusChanged
         case .cancelled: .timeout
         }
     }

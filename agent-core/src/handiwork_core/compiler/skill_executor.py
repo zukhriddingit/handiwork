@@ -41,8 +41,10 @@ from handiwork_core.compiler.skill_compiler import (
     in_web_area,
     inside,
     label_bindings,
+    label_boundary,
     label_words,
     learn_frame,
+    learn_row,
     local_icon,
     named_owners,
     offset_point,
@@ -132,6 +134,7 @@ from handiwork_core.grounding.hybrid_grounder import (
     visible_point,
     window,
 )
+from handiwork_core.grounding.list_rows import another_row, in_row, named_rows, without_copies
 from handiwork_core.memory.episodic_store import stamp
 from handiwork_core.observation import WEB_APPS, normalized
 
@@ -1027,6 +1030,11 @@ class FieldValueMismatch(CoreError):
     """The type was delivered, but did not produce the learned whole-field value."""
 
 
+SEARCHES = re.compile(r"search|find|filter|look ?up|quer(y|ies)", re.IGNORECASE)
+FIRST = re.compile(r"\b(first|top)\b(?! (search|bar|menu|left|right|nav))", re.IGNORECASE)
+OPEN_FIRST = re.compile(r"\b(open|click|select|choose|pick|play|view) (the )?" + FIRST.pattern, re.IGNORECASE)
+
+
 class SkillExecutor:
     """Replay a stored DAG using the run's confirmation and acknowledgment channel."""
 
@@ -1609,8 +1617,10 @@ class SkillExecutor:
         run, step = self.run, move.step
         selector = self.pointer_selector(step)
         hit = repair_hit(move.target, run.obs, selector)
+        placed = self.found_row(step, run.obs)
         if not compatible_target(selector, hit, run.obs) or (
-            source == "compiled" and hit != match_ax(selector, run.obs)
+            source == "compiled"
+            and (placed is None or hit != match_ax(self.pointer_selector(placed), run.obs))
         ):
             raise ToggleStateMismatch("POSTCONDITION_FAILED")
         if self.toggle_satisfied(step, hit):
@@ -1621,6 +1631,12 @@ class SkillExecutor:
             await run.execute(move, source, resolver, verify_toggle=(live, expected))
         except ToggleStateMismatch:
             hit = match_ax(live, run.obs)
+            if source == "compiled" and step["step_id"] in self.context.get("list_rows", {}):
+                # The switch may have moved its own row: another row's switch is not to be pressed.
+                placed = self.found_row(step, run.obs)
+                hit = placed and match_ax(self.pointer_selector(placed), run.obs)
+                if self.toggle_satisfied(step, hit):
+                    return
             if (
                 toggle_state(hit) is None
                 or run.obs.get("window_title") != title
@@ -1797,7 +1813,19 @@ class SkillExecutor:
         prior = run.obs
         before = dialogs(prior)
         try:
-            await self.dispatch(move, source, resolver)
+            for left in (2, 1, 0):
+                try:
+                    await self.dispatch(move, source, resolver)
+                    break
+                except CoreError as exc:
+                    clicked = step["action"] in {"click", "double_click", "right_click"}
+                    if str(exc) != "GESTURE_CHANGED" or not clicked or source != "compiled" or not left:
+                        raise
+                    if not recover_refusal or not retry_target:
+                        raise
+                    if (again := await self.find_again(move)) is None:
+                        raise
+                    move = again  # previewed and approved again
         except ToggleStateMismatch:
             if (blockers := dialogs(run.obs) - before) and move.target.node:
                 # full-haiku-35, settings sandbox, combined: the repaired checkbox click raised the
@@ -2739,6 +2767,7 @@ class SkillExecutor:
         if self.last_ring and self.last_ring[0] in invalid:
             self.last_ring = None
         learn_frame(self.context, original, trace)
+        learn_row(self.context, original, trace)
         self.save_heal()
 
     @staticmethod
@@ -2979,6 +3008,91 @@ class SkillExecutor:
             return proof | {"trim_target": aim}
         return proof
 
+    def found_row(self, step, obs):
+        """The step, with a control that several rows have pointed at the learned row. None when no
+        row, or more than one, says what that row said, or the control is gone: the first "Open",
+        or whatever is now where the row was, is then no answer."""
+        learned = self.context.get("list_rows", {}).get(step.get("step_id"))
+        selector = step.get("ax_selector")
+        if not selector or step["action"] not in {"click", "double_click", "right_click"}:
+            return step
+        group = selector_candidates(selector, obs)
+        near = without_copies(group, obs)
+        values = self.context.get("defaults", {}) | self.run.options.get("parameters", {})
+        label, prompt = step.get("label") or "", self.run.options.get("prompt") or ""
+
+        def named(word, *said):
+            """The row's word in what this click is about; in the whole task only one that names a thing
+            ("INV-1042", "Rome guide"): it may say "billing" for another step."""
+            tell = [prompt] if " " in word or re.search(r"\d", word) else []
+            boundary = label_boundary(word)
+            return any(re.search(boundary, t, re.IGNORECASE) for t in (label, *said, *tell))
+
+        def at(node):
+            index = next(i for i, n in enumerate(group) if n is node)
+            return step | {"ax_selector": selector | {"index": index}}
+
+        if not learned:
+            # Learned before rows were kept: the task's own words may name one, "Open invoice INV-1042".
+            mine = named_rows(near, obs, named) if len(near) > 1 else []
+            return at(mine[0]) if len(mine) == 1 else step
+        words, changed = learned["words"], []
+        if pairs := label_bindings(self.context, values):
+            # Another value this time: its row says that value, and nothing else of the learned row.
+            bound = [bind_label({"label": w}, pairs)["label"] for w in words]
+            if changed := [new for new, old in zip(bound, words, strict=True) if new != old]:
+                words = changed
+        if len(near) == 1 and not learned["twins"] and not another_row(near[0], words, obs, changed):
+            return step  # its own name tells it apart
+        mine = in_row(group, words, obs)
+        if not mine and (typed := self.searched_anew(step, values)):
+            # Another search has other rows: the only one, the one the task names, or the first when
+            # the task says so. Otherwise which one is a question, not a guess.
+            mine = near if len(near) == 1 else named_rows(near, obs, lambda word: named(word, *typed))
+            if not mine and not selector.get("index") and (FIRST.search(label) or OPEN_FIRST.search(prompt)):
+                mine = near[:1]
+        return at(mine[0]) if len(mine) == 1 else None
+
+    def searched_anew(self, step, values):
+        """What was typed right before the step (and Return), when it went into a search field and is
+        not the learned value; else []."""
+        steps = ordered_steps(self.skill["steps"])
+        ids = [s["step_id"] for s in steps]
+        before = steps[: ids.index(step["step_id"])] if step["step_id"] in ids else []
+        while before and before[-1]["action"] == "hotkey" and presses_return(before[-1]):
+            before.pop()
+        if not before or before[-1]["action"] != "type":
+            return []
+        field = before[-1].get("ax_selector") or {}
+        names = [before[-1].get("label"), *(v for v in field.values() if isinstance(v, str))]
+        if len(before) > 1 and before[-2]["action"] == "click":  # it put the caret there
+            field = before[-2].get("ax_selector") or {}
+            names += [before[-2].get("label"), *(v for v in field.values() if isinstance(v, str))]
+        if not SEARCHES.search(" ".join(filter(None, names))):
+            return []
+        learned = self.context.get("learned_parameters", {}) | self.context.get("defaults", {})
+        typed = re.findall(r"\{\{([^{}]+)\}\}", before[-1].get("text") or "")
+        if all(values.get(name) == learned.get(name) for name in typed):
+            return []
+        return [values[name] for name in typed if isinstance(values.get(name), str)]
+
+    def shown(self, step, obs):
+        """The step's control is in the look, in its own row."""
+        placed = self.found_row(step, obs)
+        return placed is not None and bool(match_ax(placed["ax_selector"], obs))
+
+    async def find_again(self, move):
+        """The step's own control on a new look, after a click that was not sent because the
+        screen changed under it. Without a model call, and only by what the control is."""
+        run, step = self.run, move.step
+        await run.refresh(["ax_tree"])
+        target = await self.live_target(step, run.options["selector_signals"])
+        if self.in_the_way(run.obs, step["step_id"]):
+            return None  # a dialog came up: the usual handling, not a click behind it
+        if target is None or target.signal != "ax" or target.node is None:
+            return None
+        return move_for(step, target, run.obs, move.preview["index"])
+
     def target(self, step, allowed, *, checking_reveal=False):
         obs = self.run.obs
         key = step.get("step_id")
@@ -3085,7 +3199,11 @@ class SkillExecutor:
         elif framed:
             target = self.framed_target(step, guard, diagnostic)
         else:
-            target = resolve(step, obs, allowed)
+            placed = self.found_row(step, obs) if "ax" in allowed else step
+            if placed is None:
+                diagnostic.update(reason="row_not_found")
+                return None  # a picture or a place cannot tell the rows apart either
+            target = resolve(placed, obs, allowed)
             if target and target.signal == "phash":
                 diagnostic.update(method="phash", reason="unverified_hit", matched_point=[target.x, target.y])
         if step["action"] == "drag":
@@ -3312,7 +3430,7 @@ class SkillExecutor:
             missing = learned and not learned <= dialogs(run.obs)
             # A match while the step's learned dialog is missing is the window's own control of
             # that name, not the step's (Codex, fourteenth round): wait for the dialog first.
-            if can_match_ax and (missing or not match_ax(step["ax_selector"], run.obs)):
+            if can_match_ax and (missing or not self.shown(step, run.obs)):
                 # full-haiku-30 and -32, Dock: System Settings publishes a pane's tree a moment
                 # after the click that opened it. Read again before pixels or a repair.
                 # full-haiku-41, Hot Corners: its sheet reached the tree 2 to 3 s after the click,
@@ -3333,11 +3451,11 @@ class SkillExecutor:
                         run.check_plan()  # an Esc during the longer wait stops it (Codex)
                     # While that dialog is missing, a match elsewhere (a window's own OK, shown
                     # first) does not end the wait: the dialog's control is the step's (Codex).
-                    if match_ax(step["ax_selector"], run.obs) and (
+                    if self.shown(step, run.obs) and (
                         not missing or learned <= dialogs(run.obs)
                     ):
                         break
-            need_image = bool(visual and not (can_match_ax and match_ax(step["ax_selector"], run.obs)))
+            need_image = bool(visual and not (can_match_ax and self.shown(step, run.obs)))
             # A press placed on a timeline item or a media edge is found on the window image,
             # with or without a picture anchor (Gemini r28: phash off left it without one).
             need_image |= structural_target(self.context, step, allowed)

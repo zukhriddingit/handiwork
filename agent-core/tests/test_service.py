@@ -128,7 +128,7 @@ class Daemon:
                     step_id=p["step_id"],
                     ok=ok,
                     elapsed_ms=3,
-                    error_code=None if ok else "ACTUATION_FAILED",
+                    error_code=None if ok else getattr(self, "refusal", "ACTUATION_FAILED"),
                 ),
                 env["id"],
             )
@@ -167,12 +167,16 @@ def test_all_arms_cold_repeat_and_heal(client, observation):
             )
             includes = [m["payload"]["include"] for m in daemon.messages if m["type"] == "observe_request"]
             expected = ["ax_tree", "window"] if arm == PURE else ["ax_tree", "window", "crop"]
-            assert includes == ([["ax_tree"]] if arm == COMPILED else []) + [expected] * 5
+            # Click, click, type, click, done. Before a click: one more look at the tree, for safety.
+            click = [expected, ["ax_tree"]]
+            assert includes == ([["ax_tree"]] if arm == COMPILED else []) + (
+                click * 2 + [expected] + click + [expected]
+            )
         daemon.reset()
         warm = daemon.run(client, ws, selector_signals=["ax"], parameters={"filename": "updated"})
         assert [m["payload"]["include"] for m in daemon.messages if m["type"] == "observe_request"] == [
             ["ax_tree"]
-        ] * 6  # Includes pre-type and end-of-replay dialog checks.
+        ] * 9  # Includes three looks before a click, and pre-type and end-of-replay dialog checks.
         assert warm["ok"] and warm["telemetry"]["vlm_calls"] == 0 and daemon.typed == "updated"
         executed = [m["payload"] for m in daemon.messages if m["type"] == "execute_step"]
         assert [p["include_post_ax_hash"] for p in executed] == [False] * 4
@@ -543,11 +547,14 @@ def test_lazy_phash_and_historical_estimate(client, observation):
         assert includes == [
             ["ax_tree"],
             ["ax_tree", "window"],
+            ["ax_tree"],  # before the click
             ["ax_tree"],
             ["ax_tree", "window"],
+            ["ax_tree"],  # before the click
             ["ax_tree"],  # pre-type dialog check
             ["ax_tree", "window"],
             ["ax_tree"],
+            ["ax_tree"],  # before the click
             ["ax_tree"],  # final dialog check
         ]
         assert all(
@@ -571,9 +578,12 @@ def test_final_ax_only_capture_without_postcondition(client, observation):
         assert daemon.run(client, ws, selector_signals=["ax"])["ok"]
         assert [m["payload"]["include"] for m in daemon.messages if m["type"] == "observe_request"] == [
             ["ax_tree"],
+            ["ax_tree"],  # before the click
+            ["ax_tree"],
+            ["ax_tree"],  # before the click
             ["ax_tree"],  # pre-type dialog check
             ["ax_tree"],
-            ["ax_tree"],
+            ["ax_tree"],  # before the click
             ["ax_tree"],  # final dialog check
         ]
 

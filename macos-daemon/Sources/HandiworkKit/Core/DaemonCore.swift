@@ -1320,7 +1320,11 @@ public final class DaemonCore {
                 return reply(ok: false, code: .destructiveNotConfirmed)
             }
         }
-        var targetFocus = isClick ? try await readFocus(step.point?.cgPoint) : nil
+        func readTarget(_ point: CGPoint) async throws -> InputFocus? {
+            try await read { $0.wholeFocus(at: point) }
+        }
+        var targetFocus: InputFocus?
+        if isClick { targetFocus = if let point = step.point?.cgPoint { try await readTarget(point) } else { try await readFocus() } }
         if isClick, intendedPID != nil, targetFocus == nil || pendingWindow != nil, let point = step.point?.cgPoint {
             timing.mark(.unreadableTargetWait)
             let until = deps.clock.now() + config.unreadableTargetWait
@@ -1331,7 +1335,7 @@ public final class DaemonCore {
                     guard now.sameWindow(as: expected) else { break }
                     pendingWindow = nil
                 }
-                targetFocus = try await readFocus(point)
+                targetFocus = try await readTarget(point)
             }
             if pendingWindow != nil {
                 abortPlan(step.planID, reason: .focusChanged)
@@ -1434,11 +1438,11 @@ public final class DaemonCore {
             endSession()
             deps.overlay.clearFlightPath()
             return reply(ok: false, code: .destructiveNotConfirmed)
-        case .aborted(.dropRefused)?:
+        case .aborted(let refused)? where refused == .dropRefused || refused == .targetMoved:
             // A takeover during the cancel (after the actuator's last check) is still the user's
             // (Gemini r25 should-fix 3).
             if let why = deps.probe.latch.abort {
-                HandiworkLog.info("step \(step.stepID) refused at release, then taken over: \(why)")
+                HandiworkLog.info("step \(step.stepID) refused (\(refused)), then taken over: \(why)")
                 reply(ok: false, code: .userAbort)
                 abortPlan(step.planID, reason: why.confirmReason)
                 return
@@ -1448,11 +1452,12 @@ public final class DaemonCore {
             // repair, never the user's abort (hw-weekly-26). The session ends as for a consequential
             // element; the core previews any retry as a new plan. The press, the Escape and the
             // release at the grip may have moved a caret the app never reports: no remembered click.
+            // A click whose row moved away was not pressed at all, and is refused the same way.
             forgetClicks()
-            HandiworkLog.info("step \(step.stepID) refused at release: drag cancelled, target \(step.point.map { Self.text($0.cgPoint) } ?? "none")")
+            HandiworkLog.info("step \(step.stepID) refused: \(refused), target \(step.point.map { Self.text($0.cgPoint) } ?? "none")")
             endSession()
             deps.overlay.clearFlightPath()
-            return reply(ok: false, code: .dropRefused)
+            return reply(ok: false, code: refused == .dropRefused ? .dropRefused : .gestureChanged)
         case .aborted(let why)?:
             HandiworkLog.info("step \(step.stepID) aborted while acting: \(why), cursor at \(Self.text(deps.probe.cursorLocation())), target \(step.point.map { Self.text($0.cgPoint) } ?? "none")")
             reply(ok: false, code: .userAbort)

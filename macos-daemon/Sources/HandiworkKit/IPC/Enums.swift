@@ -73,6 +73,7 @@ public enum ExecutionErrorCode: String, Codable, Sendable, CaseIterable {
     case destructiveNotConfirmed = "DESTRUCTIVE_NOT_CONFIRMED"
     case badRequest = "BAD_REQUEST"
     case dropRefused = "DROP_REFUSED"
+    case gestureChanged = "GESTURE_CHANGED"
 }
 
 public enum ConfirmReason: String, Codable, Sendable, CaseIterable {

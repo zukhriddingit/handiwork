@@ -51,6 +51,7 @@ class Session:
 def pure_run(session):
     options = {"arm": PURE, "task_id": "t", "prompt": "p", "autopilot": True, "max_steps": 5}
     run = Run(options, session, None, None)
+    session.run = run
     run.bundle = "com.example.app"
     # What the pure-vision arm holds after observing: an image, and no tree.
     run.obs = {

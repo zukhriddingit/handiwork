@@ -113,10 +113,12 @@ from handiwork_core.grounding.hybrid_grounder import (
     presses_return,
     risk_for,
     selects_all,
+    stable_identifier,
     table,
     types_return,
     visible_nodes,
 )
+from handiwork_core.grounding.list_rows import Rows, still_held
 from handiwork_core.grounding.prompting import render_request
 from handiwork_core.ipc import Session
 from handiwork_core.mood import element_names
@@ -1927,6 +1929,47 @@ class Run:
                 self.approved.clear()
                 raise CoreError("GESTURE_CHANGED")
 
+    async def check_target(self, move):
+        """Look again after approval and before a click. Approval can take seconds, or a model
+        call can lie between the look and the plan, and a list may be sorted meanwhile: the
+        approved point then belongs to another row (an approved INV-1042 opened INV-10420).
+        Nothing was sent, so the step is found again and previewed again."""
+        target, before = move.target, self.obs
+        start = time.monotonic()
+        # The person's Space was for this very row, whoever asked for it (the step's risk or the plan).
+        exact = self.space or move.preview["risk_level"] == "destructive"
+
+        def same(a, b):
+            if ancestor_ids(a, before) != ancestor_ids(b, fresh):
+                return False
+            # "Resend (4s)" counts down under one identifier. In a list the row decides.
+            named = stable_identifier(a.get("identifier"))
+            return same_element(a, b) or (
+                bool(named) and named == b.get("identifier") and a["role"] == b["role"]
+                and not exact and Rows(before).of(a) is None
+            )
+
+        for look in range(2):
+            fresh = normalized(await self.verify_only(["ax_tree"]))
+            self.check_plan()
+            if fresh["bundle_id"] != self.bundle:
+                raise self.frontmost_changed(fresh["bundle_id"])
+            held = before.get("page_origin") == fresh.get("page_origin") and not (
+                exact and dialogs(fresh) - dialogs(before)  # one that came up may cover what was approved
+            ) and still_held(
+                target.node, before, fresh, target.x, target.y, same, exact=exact,
+            )
+            # On a busy Mac a look can be cut short before the row or its texts: once more, then it counts.
+            if look or complete_tree(fresh):
+                break
+        log_event(
+            "target_check", run_id=self.result["run_id"], step_id=move.step["step_id"], held=held,
+            elapsed_ms=(time.monotonic() - start) * 1000,
+        )
+        if not held:
+            self.approved.clear()
+            raise CoreError("GESTURE_CHANGED")
+
     async def execute(
         self, move, source, resolver, *, verify_field=None, verify_toggle=None, whole_field=True,
         live_entry=None,
@@ -2036,6 +2079,8 @@ class Run:
                 consumed = capture.observation
                 if step["action"] == "drag":
                     self.press_look = step["step_id"], consumed
+            elif step["action"] in {"click", "double_click", "right_click"} and move.target.node:
+                await self.check_target(move)
             if consumed.get("observation_id"):
                 payload["observation_id"] = consumed["observation_id"]
             self.dispatched = True  # no look from here on is the start (start_image)
@@ -2101,7 +2146,8 @@ class Run:
                 await self.session.halo("executing")
                 self.halo_state = "executing"
             if not ack["ok"]:
-                if ack.get("error_code") == "DROP_REFUSED":
+                if ack.get("error_code") in {"DROP_REFUSED", "GESTURE_CHANGED"}:
+                    # GESTURE_CHANGED: another row came under the pointer on its way; no press.
                     # hw-weekly-26: the daemon could not prove the drag's release safe, cancelled
                     # it and ended the plan's session. A refusal of this step, not the user's
                     # abort; any retry and the steps after it are previewed again.

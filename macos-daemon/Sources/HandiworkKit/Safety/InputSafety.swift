@@ -51,6 +51,13 @@ public struct InputFocus: @unchecked Sendable, Equatable {
     /// For a hit test at a point: the AXWindow the element itself sits in (its nearest window
     /// ancestor), which `window` (the app's focused window) may not be. Nil when unreadable.
     var ownWindow: CFTypeRef?
+    /// The table row or list item the element sits in, if any: same-named buttons of two invoices
+    /// differ only there.
+    var row: CFTypeRef?
+    /// What that row says: its names and texts. Empty when they could not all be read in time.
+    var rowWords: Set<String> = []
+    /// The page was too slow: the time ran out before what is at the point, or its row, was read whole.
+    var unfinished = false
     /// Typing into a field the app never reports as focused (UnreportedFieldFocus): the actuator
     /// checks before every chunk that this field is still under the clicked point.
     var caret: ClickedCaret?
@@ -404,7 +411,7 @@ extension SystemInputProbe {
               let window = AXRead.element(app, kAXFocusedWindowAttribute) ?? AXRead.element(field, kAXWindowAttribute)
                 ?? (Self.menuRoles.contains(role) ? AXRead.element(app, kAXMainWindowAttribute) : nil)
                 ?? Self.owningWindow(of: field, in: app) else { return nil }
-        let (verdict, webAreas, recordable) = judge(field, role: role, at: point, within: limit)
+        let (verdict, webAreas, recordable, row, rowWords, unfinished) = judge(field, role: role, at: point, within: limit)
         let windowRole = AXValueText.string(AXRead.value(window, kAXRoleAttribute)) ?? ""
         let windowSubrole = AXValueText.string(AXRead.value(window, kAXSubroleAttribute)) ?? ""
         return InputFocus(pid: pid, window: window, field: field, recordable: recordable,
@@ -417,6 +424,7 @@ extension SystemInputProbe {
                           editable: Self.isEditable(field, role: role), frame: Self.frame(of: field),
                           inDialog: windowRole == "AXSheet" || ["AXDialog", "AXSystemDialog"].contains(windowSubrole),
                           inferredOwner: inferred, ownWindow: point == nil ? nil : Self.windowAncestor(of: field),
+                          row: row, rowWords: rowWords, unfinished: unfinished,
                           enabled: AXRead.value(field, kAXEnabledAttribute) as? Bool,
                           parent: role == "AXTextField" ? AXRead.element(field, kAXParentAttribute) : nil,
                           node: LiveAXElement(ref: field).identity(),
@@ -465,7 +473,7 @@ extension SystemInputProbe {
         guard let window = Self.windowAncestor(of: hit) else { return .unknown }
         guard CFEqual(window, expected.ownWindow ?? expected.window) else { return .refused(.focusChanged) }
         guard let role = AXValueText.string(AXRead.value(hit, kAXRoleAttribute)), !role.isEmpty else { return .unknown }
-        let (verdict, _, _) = judge(hit, role: role, at: point, within: Self.walkLimit)
+        let (verdict, _, _, _, _, _) = judge(hit, role: role, at: point, within: Self.walkLimit, readRow: false)
         let now = InputFocus(pid: pid, window: expected.window, field: hit, recordable: false,
                              name: verdict.name, nameParts: verdict.nameParts, words: verdict.words,
                              judgedRole: verdict.role, control: verdict.control, controlParts: verdict.controlParts,
@@ -474,24 +482,37 @@ extension SystemInputProbe {
     }
 
     private func judge(_ field: AXUIElement, role: String, at point: CGPoint?,
-                       within limit: Duration) -> (RecordedTarget.Judgement, Int, Bool) {
+                       within limit: Duration, readRow: Bool = true) -> (RecordedTarget.Judgement, Int, Bool, AXUIElement?, Set<String>, Bool) {
         var subrole: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subrole)
         AXWalkBudget.structural(status)
         let known = status == .success || status == .attributeUnsupported || status == .noValue
         var secure = role == "AXSecureTextField" || AXValueText.string(subrole) == "AXSecureTextField"
-        let webAreas = Self.webAreaCount(above: field)
+        var (webAreas, row) = Self.place(of: field)
         // What a click here is judged as: the element hit, or when the page or a wrapper answered the
         // hit test, what the page's tree has under the point (RecordedTarget.deepest; fourth Gemini
         // review). The walk stops at `limit` or when the kill switch trips: it runs just before a press.
         var judged = field
+        var unfinished = false
         if let point, webAreas > 0, !secure, Self.pageContainers.contains(role) {
             let until = ContinuousClock.now + limit
             judged = RecordedTarget.deepest(at: point, under: field,
                                             expired: { ContinuousClock.now >= until || self.latch.abort != nil },
                                             children: { AXRead.elements($0, kAXChildrenAttribute) },
                                             frame: Self.quickFrame(of:), layer: Self.layer(of:)) ?? field
+            unfinished = ContinuousClock.now >= until
+            // Chrome answered with the page or the table: the row is around what is really there.
+            if row == nil, !CFEqual(judged, field) { row = Self.place(of: judged).row }
         }
+        let deadline = ContinuousClock.now + limit
+        var rowWords = point == nil || secure || !readRow ? [] : row.map { Self.words(in: $0, until: deadline) } ?? []
+        // Rows drawn with plain boxes are not in a page's tree: the button itself is then the row, with
+        // the texts next to it.
+        if readRow, point != nil, row == nil, webAreas > 0, !secure, let control = Self.control(around: judged) {
+            row = control
+            rowWords = Self.words(beside: control, until: deadline)
+        }
+        if row != nil, rowWords.isEmpty, ContinuousClock.now >= deadline { unfinished = true }
         let node = Self.judgedNode(judged)
         var lineage: [AXNode]?
         var verdict = RecordedTarget.judged(node, above: {
@@ -507,7 +528,7 @@ extension SystemInputProbe {
             || lineage?.contains(where: { RecordedTarget.isSecure(role: $0.role, subrole: $0.subrole) }) == true {
             secure = true
         }
-        return (verdict, webAreas, known && !secure && !IsSecureEventInputEnabled())
+        return (verdict, webAreas, known && !secure && !IsSecureEventInputEnabled(), row, rowWords, readRow && unfinished)
     }
 
     /// What Chrome's hit test may answer with in place of the element at the point: the page, a
@@ -647,6 +668,11 @@ extension SystemInputProbe {
         return nil
     }
 
+    public func rowStillShown(_ focus: InputFocus) -> Bool {
+        guard let row = focus.row, CFGetTypeID(row) == AXUIElementGetTypeID() else { return false }
+        return AXRead.value(row as! AXUIElement, kAXRoleAttribute) != nil
+    }
+
     static let menuRoles: Set<String> = ["AXMenuItem", "AXMenuBarItem", "AXMenu", "AXMenuBar"]
 
     static let activation = FrontmostTracker()
@@ -784,17 +810,188 @@ extension SystemInputProbe {
         return AXRead.elements(element, attribute)
     }
 
-    /// How many web pages contain the element (the element itself included), walking up to 40
-    /// parents: 0 native, 1 a page, 2 or more a frame or webview inside a page.
-    static func webAreaCount(above element: AXUIElement) -> Int {
+    /// Every name and text in a row, or nothing when the row is too large or too slow to read whole.
+    static func words(in row: AXUIElement, until deadline: ContinuousClock.Instant) -> Set<String> {
+        var said: Set<String> = []
+        var todo = [row]
+        var seen = 0
+        while let element = todo.popLast() {
+            seen += 1
+            guard seen <= 120, ContinuousClock.now < deadline else { return [] }
+            let node = judgedNode(element)
+            // Finder's file names are text fields; a password is never read.
+            let field = node.role == "AXTextField" && !RecordedTarget.isSecure(role: node.role, subrole: node.subrole)
+                ? AXValueText.string(AXRead.value(element, kAXValueAttribute)) : nil
+            for word in [node.title, node.description, node.value, field] {
+                let text = (word ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                if !text.isEmpty { said.insert(text) }
+            }
+            todo += AXRead.elements(element, kAXChildrenAttribute)
+        }
+        return said
+    }
+
+    static let controls: Set<String> = ["AXButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton"]
+
+    /// The control of a page that the element is or sits in.
+    static func control(around element: AXUIElement) -> AXUIElement? {
         var current: AXUIElement? = element
-        var count = 0
-        for _ in 0..<40 {
-            guard let node = current else { break }
-            if AXValueText.string(AXRead.value(node, kAXRoleAttribute)) == "AXWebArea" { count += 1 }
+        for _ in 0..<8 {
+            guard let node = current, let role = AXValueText.string(AXRead.value(node, kAXRoleAttribute)),
+                  role != "AXWebArea" else { return nil }
+            if controls.contains(role) { return node }
             current = AXRead.element(node, kAXParentAttribute)
         }
-        return count
+        return nil
+    }
+
+    /// What the page says around a control that is in no row: all that an element holding this one and
+    /// no other of its kind and name says; at the level where the others are, what is on its line, else
+    /// what comes before and after it, each marked, since two rows that trade places say the same words.
+    /// For the only such control: what the card or row around it says, or what is on its line. Its own name is left out. Nothing when it is too
+    /// much, or could not all be read in time: then only the control itself is compared.
+    static func words(beside control: AXUIElement, until deadline: ContinuousClock.Instant) -> Set<String> {
+        guard let frame = quickFrame(of: control) else { return [] }
+        // Each way its own: a long menu before the first row must not hide the second row's button.
+        var budget = [60, 60]
+        var levels: [RowText.Level] = []
+        var element = control
+        let own = judgedNode(control)
+        let kind = RowText.Kind(role: own.role, name: own.title ?? own.description ?? "")
+        for _ in 0..<6 {
+            guard let parent = AXRead.element(element, kAXParentAttribute),
+                  let role = AXValueText.string(AXRead.value(parent, kAXRoleAttribute)) else { return [] }
+            let run = AXRead.elements(parent, kAXChildrenAttribute)
+            guard let place = run.firstIndex(where: { CFEqual($0, element) }) else { return [] }
+            var level = RowText.Level(height: role == "AXWebArea" ? nil : quickFrame(of: parent)?.height)
+            for (way, side, elements) in [(0, \RowText.Level.before, Array(run[..<place].reversed().prefix(8))),
+                                          (1, \RowText.Level.after, Array(run[(place + 1)...].prefix(8)))] {
+                for sibling in elements {
+                    // Past the budget the rest is left out, not what was read: nearer is read first.
+                    guard budget[way] > 0 else { break }
+                    let part = part(sibling, unlike: kind, budget: &budget[way], until: deadline)
+                    level[keyPath: side].append(part)
+                    if part.another { break }
+                }
+            }
+            guard ContinuousClock.now < deadline else { return [] }
+            levels.append(level)
+            if level.another || role == "AXWebArea" { break }
+            element = parent
+        }
+        return RowText.words(levels, beside: frame)
+    }
+
+    /// One element beside a control: its place and its texts, without the names of the buttons in it and
+    /// what is typed in its fields. At most 40 elements of it are read, and none after another such control.
+    static func part(_ element: AXUIElement, unlike kind: RowText.Kind, budget: inout Int,
+                     until deadline: ContinuousClock.Instant) -> RowText.Part {
+        var part = RowText.Part(frame: quickFrame(of: element))
+        var todo = [element]
+        var seen = 0
+        while let next = todo.popLast(), seen < 40, ContinuousClock.now < deadline {
+            (budget, seen) = (budget - 1, seen + 1)
+            let node = judgedNode(next)
+            let role = node.role
+            if role == kind.role, !kind.name.isEmpty, (node.title ?? node.description ?? "") == kind.name {
+                part.another = true
+                return part
+            }
+            if RowText.silent.contains(role) { continue }
+            for word in [node.title, node.description, role == "AXStaticText" ? node.value : nil] {
+                let text = (word ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                part.add(text, role: role)
+            }
+            if role != "AXLink" { todo += AXRead.elements(next, kAXChildrenAttribute) }
+        }
+        return part
+    }
+
+    /// How many web pages contain the element (the element itself included), walking up to 40
+    /// parents: 0 native, 1 a page, 2 or more a frame or webview inside a page.
+    /// Also the nearest row of a table or list around the element, from the same walk.
+    static func place(of element: AXUIElement) -> (webAreas: Int, row: AXUIElement?) {
+        var current: AXUIElement? = element
+        var count = 0
+        var row: AXUIElement?
+        var below: AXUIElement?
+        for _ in 0..<40 {
+            guard let node = current else { break }
+            let role = AXValueText.string(AXRead.value(node, kAXRoleAttribute))
+            if role == "AXWebArea" { count += 1 }
+            if row == nil { row = role == "AXRow" ? node : role == "AXList" ? below : nil }
+            below = node
+            current = AXRead.element(node, kAXParentAttribute)
+        }
+        return (count, row)
+    }
+}
+
+/// Which of the texts around a control belong to it, in a page that draws its rows with plain boxes.
+enum RowText {
+    struct Kind { var role: String, name: String }
+    struct Part {
+        var frame: CGRect?
+        var words: Set<String> = []
+        /// It is or holds another control of the same kind and name: another row's "Open".
+        var another = false
+        /// It has more than links: an "Edit" link is in every row.
+        var text = false
+
+        mutating func add(_ word: String, role: String) {
+            guard word.contains(where: { $0.isLetter || $0.isNumber }) else { return }  // "|" is no text
+            words.insert(word)
+            if role != "AXLink" { text = true }
+        }
+    }
+    /// What stands before and after a control, or after the element that holds it, nearest first.
+    struct Level {
+        var before: [Part] = [], after: [Part] = []
+        /// How high the element around them is; nil for the page.
+        var height: CGFloat?
+        var another: Bool { (before + after).contains(where: \.another) }
+    }
+    /// A row's other buttons are in every row; what is typed in a field says nothing about the row.
+    static let silent: Set<String> = ["AXButton", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXSwitch",
+                                      "AXTextField", "AXTextArea", "AXSearchField", "AXSecureTextField", "AXComboBox"]
+
+    /// Which side of the control a text is on, when its place cannot say whose it is.
+    static let marks = ["before: ", "after: "]
+    static func unmarked(_ word: String) -> String {
+        marks.first(where: word.hasPrefix).map { String(word.dropFirst($0.count)) } ?? word
+    }
+
+    /// `levels` from the control's own parent outwards, to the first that has another such control.
+    /// A sidebar as high as the page is on every line, and beside no row.
+    static func words(_ levels: [Level], beside control: CGRect) -> Set<String> {
+        func line(_ level: Level) -> [Part] {
+            (level.before + level.after).filter { part in
+                guard let frame = part.frame else { return false }
+                return part.another || frame.height <= max(4 * control.height, 120)
+                    ? frame.minY <= control.midY && control.midY <= frame.maxY : false
+            }
+        }
+        guard let last = levels.last, last.another else {
+            var said: Set<String> = []
+            for level in levels {
+                // One card or row: its title may stand above the "Unpaid" beside the button.
+                let small = level.height.map { $0 <= max(8 * control.height, 240) } ?? false
+                let parts = small ? level.before + level.after : line(level)
+                parts.forEach { said.formUnion($0.words) }
+                if parts.contains(where: \.text) { break }
+            }
+            return said
+        }
+        let around = levels.dropLast().flatMap { $0.before + $0.after }
+        var said = around.reduce(into: Set<String>()) { $0.formUnion($1.words) }
+        let beside = line(last)
+        let mine = beside.contains(where: \.another) ? [] : beside
+        mine.forEach { said.formUnion($0.words) }
+        if (around + mine).contains(where: \.text) { return said }
+        for (mark, parts) in zip(marks, [last.before, last.after]) {
+            for part in parts where !part.another { said.formUnion(part.words.map { mark + $0 }) }
+        }
+        return said
     }
 }
 

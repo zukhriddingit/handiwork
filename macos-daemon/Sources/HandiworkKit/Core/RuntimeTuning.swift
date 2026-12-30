@@ -54,6 +54,7 @@ public struct RuntimeTuning: Sendable, Equatable {
         var config = InputActuator.Config()
         config.glideDuration = glide
         config.menuBarBottom = InputActuator.Config.systemMenuBarBottom
+        config.busy = InputActuator.Config.systemBusy
         return config
     }
 

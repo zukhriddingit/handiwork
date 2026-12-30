@@ -182,8 +182,14 @@ def test_without_the_look_again_the_stale_click_compiles_to_no_control(
     client, observation, monkeypatch, answer
 ):
     """The same run with the check switched off learns the step as before: the click is sent by
-    its point, and the step has no control (the old failure)."""
+    its point, and the step has no control (the old failure). The look before every click would
+    stop it as well, so it is off here too."""
     fake_behind(monkeypatch, iter(lambda: False, None))
+
+    async def no_look(self, move):
+        return None
+
+    monkeypatch.setattr(Run, "check_target", no_look)
     d = HotCorners(observation)
     scripted(monkeypatch, answer, d, ["hot", "point"])
     with client.websocket_connect("/ws") as ws:

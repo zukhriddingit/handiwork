@@ -960,6 +960,7 @@ RUN_ERROR_HINTS = {
     "CALLER_ABORT": "Stopped.",
     "USER_ABORT": "You stopped it on the Mac (mouse moved, or Esc).",
     "DROP_REFUSED": "A drag was cancelled: the Mac could not verify its drop. Nothing was dropped.",
+    "GESTURE_CHANGED": "What it was about to click moved or changed, so it was not clicked. Try again.",
     "EFFECT_CHANGED": "A drag ran but did not do what it did when learned, so Handiwork stopped and kept "
     "the skill as it was. Check the app and undo that drag if needed.",
     "MAX_STEPS": "It ran out of steps before the task was done. Try smaller steps, or --max-steps.",

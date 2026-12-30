@@ -51,7 +51,7 @@ async def clicked_run(obs, step=CLICK, failed=False):
     run.bundle = obs["bundle_id"]
     run.observe(obs)
     run.result = dict(run_id="test", steps=[])
-    move = move_for(step, click_trace(obs, step).target, obs, 15)
+    move = move_for(step, click_trace(run.obs, step).target, run.obs, 15)
     if failed:
         with pytest.raises(CoreError, match="ACTUATION_FAILED"):
             await run.execute(move, "compiled", "ax")

@@ -383,7 +383,10 @@ struct ActuatorTests {
         // consequential element that came up still is.
         var item = element("Downloads", role: "AXMenuItem")
         item.inWebArea = true
-        for (laterName, laterRole, pressed) in [("", "AXGroup", true), ("Delete", "AXButton", false)] {
+        // Another item of the same kind that came up is another row of a sorted list.
+        for (laterName, laterRole, pressed) in [("", "AXGroup", true), ("Delete", "AXButton", false),
+                                                ("Downloads", "AXMenuItem", true), ("History", "AXMenuItem", false),
+                                                ("Downloads folder", "AXStaticText", true)] {
             var shown = element(laterName, role: laterRole)
             shown.inWebArea = true
             let later = shown
@@ -406,6 +409,186 @@ struct ActuatorTests {
             ExecuteStepPayload(planID: "p", stepID: "s", action: .click, x: 600, y: 0),
             press: PressJudgement(judged: approvedReplace, approved: true, pid: 1))
         #expect(r == .completed(cursor: CGPoint(x: 600, y: 0)))
+    }
+
+    @Test("a same-named button of another row is not pressed", arguments: [
+        // change, Space approved it, pressed
+        ("same", true, true), ("blank", true, true), ("covered", true, false), ("covered", false, true), ("unreadable", true, false), ("unreadable", false, true),
+        ("sorted", true, false), ("sorted", false, false),
+        ("drawn anew", true, true), ("drawn anew and sorted", false, false),
+        ("reused and sorted", true, false), ("reused and sorted", false, false),
+        // The row's date makes room for its buttons under the pointer; its progress goes on.
+        ("hovered", false, true), ("hovered", true, true), ("progress", true, true),
+        ("amount", true, false), ("amount", false, true),
+        // The same customer has two invoices; rows with only numbers.
+        ("reused for the same customer", false, false), ("reused, numbers only", false, false),
+        ("reused, same customer, numbers", false, false),
+    ])
+    func anotherRow(_ change: String, approved: Bool, pressed: Bool) async {
+        func open(_ row: String?, _ words: Set<String>) -> InputFocus {
+            InputFocus(pid: 1, window: "w" as CFString, field: "f\(row ?? "")" as CFString, recordable: true,
+                       name: "Open", role: "AXButton", inWebArea: true, row: row.map { $0 as CFString }, rowWords: words)
+        }
+        let first: Set = ["INV-1042", "North Loop", "Dec 28", "$400", "45%", "Open"]
+        let other: Set = ["INV-10420", "Paper Peak", "Dec 28", "$8", "9%", "Open"]
+        let numbers = change == "reused, numbers only"
+        let judged = open("a", numbers ? ["#1042", "$23.80", "Open"]
+                          : change == "reused, same customer, numbers" ? ["#1042", "North Loop", "$23.80", "Open"] : first)
+        let probe = FakeProbe(cursor: CGPoint(x: 0, y: 0))
+        probe.simulatedPointFocus = judged
+        probe.rowGone = change.hasPrefix("drawn anew")
+        let later = switch change {
+        case "same": judged
+        case "blank": InputFocus(pid: 1, window: "w" as CFString, field: "g" as CFString, recordable: true, name: "", role: "AXGroup",
+                                 inWebArea: true)
+        case "covered": open(nil, [])
+        case "unreadable": open("a", [])
+        case "sorted": open("b", other)
+        case "drawn anew": open("b", first)
+        case "drawn anew and sorted": open("b", other)
+        case "reused and sorted": open("a", other)
+        case "reused for the same customer": open("a", first.subtracting(["INV-1042"]).union(["INV-0142"]))
+        case "reused, same customer, numbers": open("a", ["#10420", "North Loop", "$8.00", "Open"])
+        case "reused, numbers only": open("a", ["#10420", "$8.00", "Open"])
+        case "hovered": open("a", first.subtracting(["Dec 28"]).union(["Archive"]))
+        case "progress": open("a", first.subtracting(["45%"]).union(["46%"]))
+        default: open("a", first.subtracting(["$400"]).union(["$4000"]))
+        }
+        let poster = RecordingPoster(probe: probe)
+        poster.afterPost = { event in if case .mouseMove = event { probe.simulatedPointFocus = later } }
+        let r = await InputActuator(poster: poster, probe: probe).perform(
+            ExecuteStepPayload(planID: "p", stepID: "s", action: .click, x: 600, y: 0),
+            press: PressJudgement(judged: judged, approved: approved, pid: 1))
+        #expect(r == (pressed ? .completed(cursor: CGPoint(x: 600, y: 0)) : .aborted(.targetMoved)))
+    }
+
+    /// A part of a page at a height, for `RowText`: two rows 40 points apart, `y` is the first one's.
+    @Test("a page too slow to be read whole is read again; if it still is, Space's click is not sent", arguments: [
+        (true, false, false), (true, true, false), (false, false, true), (false, true, false),
+    ])
+    func slowPage(readInTime: Bool, approved: Bool, pressed: Bool) async {
+        @Sendable func open(_ row: String?, unfinished: Bool = false) -> InputFocus {
+            InputFocus(pid: 1, window: "w" as CFString, field: "page" as CFString, recordable: true, name: "Open", role: "AXButton",
+                       inWebArea: true, row: row.map { $0 as CFString }, rowWords: row.map { [$0] } ?? [], unfinished: unfinished)
+        }
+        let probe = FakeProbe(cursor: CGPoint(x: 0, y: 0))
+        // Every first read runs out of time; the one after it does so only when the page stays slow.
+        probe.onPointRead = { n in n.isMultiple(of: 2) && readInTime ? open("INV-10420") : open(nil, unfinished: true) }
+        #expect(probe.wholeFocus(at: .zero)?.unfinished == !readInTime)
+        let r = await InputActuator(poster: RecordingPoster(probe: probe), probe: probe).perform(
+            ExecuteStepPayload(planID: "p", stepID: "s", action: .click, x: 600, y: 0),
+            press: PressJudgement(judged: open("INV-1042"), approved: approved, pid: 1))
+        #expect(r == (pressed ? .completed(cursor: CGPoint(x: 600, y: 0)) : .aborted(.targetMoved)))
+    }
+
+    static func part(_ words: Set<String>, y: CGFloat, another: Bool = false) -> RowText.Part {
+        RowText.Part(frame: CGRect(x: 0, y: y, width: 60, height: 20), words: words, another: another, text: !words.isEmpty)
+    }
+    static let control = CGRect(x: 100, y: 0, width: 60, height: 20)
+
+    @Test("rows of plain boxes that trade places say other words (fourth Gemini review)")
+    func boxRows() {
+        func line(_ mine: String, _ next: String) -> Set<String> {
+            RowText.words([.init(before: [Self.part([mine], y: 0)], after: [Self.part([next], y: 40), Self.part([], y: 40, another: true)])],
+                          beside: Self.control)
+        }
+        #expect(line("INV-1042", "INV-10420") == ["INV-1042"])
+        // The row below may change; it is not this one.
+        #expect(line("INV-1042", "INV-7") == ["INV-1042"])
+
+        func card(_ mine: String, _ next: String) -> Set<String> {
+            RowText.words([.init(before: [Self.part([mine], y: -30)], after: [Self.part([next], y: 40), Self.part([], y: 70, another: true)])],
+                          beside: Self.control)
+        }
+        #expect(!card("INV-1042", "INV-10420").isEmpty)
+        #expect(card("INV-1042", "INV-10420") != card("INV-10420", "INV-1042"))
+        #expect(card("INV-1042", "INV-10420").isDisjoint(with: card("INV-10420", "INV-1042")))
+    }
+
+    @Test("a button in a wrapper of its own still has its row's texts")
+    func wrappedButton() {
+        // [INV-1042 [Edit Delete]] and, one level up, the row after it, which holds the other "Delete".
+        let levels: [RowText.Level] = [
+            .init(before: [Self.part([], y: 0)]),
+            .init(before: [Self.part(["INV-1042"], y: 0)]),
+            .init(after: [Self.part(["INV-10420"], y: 40, another: true)]),
+        ]
+        #expect(RowText.words(levels, beside: Self.control) == ["INV-1042"])
+    }
+
+    @Test("a box with only links does not stand for the row (fifth and sixth Gemini review)")
+    func linksAreNoRow() {
+        var links = RowText.Part(frame: CGRect(x: 0, y: 0, width: 60, height: 20))
+        links.add("Edit", role: "AXLink")
+        links.add("|", role: "AXStaticText")
+        #expect(links.words == ["Edit"] && !links.text)
+        let levels: [RowText.Level] = [.init(before: [links]), .init(before: [Self.part(["INV-1042"], y: -30)],
+                                                                     after: [Self.part([], y: 70, another: true)])]
+        #expect(RowText.words(levels, beside: Self.control) == ["Edit", "before: INV-1042"])
+        #expect(RowText.unmarked("before: $23.80") == "$23.80")
+        links.add("Paid", role: "AXStaticText")
+        #expect(links.text)
+    }
+
+    @Test("a sidebar as high as the page is beside no row (sixth Gemini review)")
+    func sidebar() {
+        var menu = Self.part(["Inbox", "12 unread"], y: -400)
+        menu.frame?.size.height = 900
+        #expect(RowText.words([.init(), .init(before: [menu])], beside: Self.control) == [])
+        #expect(RowText.words([.init(before: [Self.part(["INV-1042"], y: 0)]), .init(before: [Self.part(["Today"], y: 0)])],
+                              beside: Self.control) == ["INV-1042"])
+    }
+
+    @Test("a price or the time in a card may change; the invoice may not")
+    func cardPrices() {
+        func open(_ words: Set<String>) -> InputFocus {
+            InputFocus(pid: 1, window: "w" as CFString, field: "f" as CFString, recordable: true, name: "Open", role: "AXButton",
+                       inWebArea: true, row: "r" as CFString, rowWords: words)
+        }
+        func moved(_ to: Set<String>, approved: Bool) -> Bool {
+            PressJudgement(judged: open(["before: INV-1042", "before: $23.80", "before: 10:42"]), approved: approved, pid: 1)
+                .movedRow(open(to), stillShown: { _ in true })
+        }
+        #expect(!moved(["before: INV-1042", "before: $24.00", "before: 10:43"], approved: false))
+        #expect(moved(["before: INV-1042", "before: $24.00", "before: 10:43"], approved: true))
+        #expect(!moved(["before: INV-1042", "before: $23.80", "before: 10:43"], approved: true))
+        #expect(moved(["before: INV-10420", "before: $23.80", "before: 10:42"], approved: false))
+    }
+
+    @Test("the only such button goes by what is on its line; two on one line tell nothing by it")
+    func loneButton() {
+        let page: [RowText.Level] = [.init(before: [Self.part(["INV-1042"], y: 0), Self.part(["6 online"], y: -200)])]
+        #expect(RowText.words(page, beside: Self.control) == ["INV-1042"])
+        // One card is left: its title stands above the status beside the button (seventh Gemini review).
+        let card = RowText.Level(before: [Self.part(["Unpaid"], y: 0), Self.part(["INV-1042"], y: -50)], height: 100)
+        #expect(RowText.words([card, .init(before: [Self.part(["Terms"], y: 0)])], beside: Self.control) == ["Unpaid", "INV-1042"])
+        let tiles: [RowText.Level] = [.init(before: [Self.part(["A"], y: 0)],
+                                            after: [Self.part(["B"], y: 0), Self.part([], y: 0, another: true)])]
+        #expect(RowText.words(tiles, beside: Self.control) == ["before: A", "after: B"])
+    }
+
+    @Test("a page's link is told by its words, from whatever depth the hit test answers", arguments: [
+        ("INV-1042", "INV-10420", false, false), ("INV-1042", "INV-1042", false, true),
+        ("INV-1042", "INV-10420", true, false),  // the page put another name into the same link
+        ("Invoice 1042", "Invoice 10420", false, false), ("Invoice 1042", "Invoice 10420", true, false),
+        ("Open invoice INV-1042", "INV-1042", false, true), ("Resend in 5 s", "Resend in 4 s", true, true),
+    ])
+    func linkWithoutARow(_ was: String, _ now: String, sameElement: Bool, pressed: Bool) async {
+        func link(_ name: String, _ field: String, role: String, judged: String?) -> InputFocus {
+            InputFocus(pid: 1, window: "w" as CFString, field: field as CFString, recordable: true, name: name,
+                       judgedRole: judged, role: role, inWebArea: true)
+        }
+        let probe = FakeProbe(cursor: CGPoint(x: 0, y: 0))
+        // Chrome answers the first hit test with the page, the next with the link.
+        let judged = sameElement ? link(was, "a", role: "AXLink", judged: nil) : link(was, "page", role: "AXWebArea", judged: "AXLink")
+        probe.simulatedPointFocus = judged
+        let later = link(now, sameElement ? "a" : "b", role: "AXLink", judged: nil)
+        let poster = RecordingPoster(probe: probe)
+        poster.afterPost = { event in if case .mouseMove = event { probe.simulatedPointFocus = later } }
+        let r = await InputActuator(poster: poster, probe: probe).perform(
+            ExecuteStepPayload(planID: "p", stepID: "s", action: .click, x: 600, y: 0),
+            press: PressJudgement(judged: judged, approved: true, pid: 1))
+        #expect(r == (pressed ? .completed(cursor: CGPoint(x: 600, y: 0)) : .aborted(.targetMoved)))
     }
 
     @Test("a cursor still on its way after 0.15 s is waited for, not taken for a hand (full-haiku-48)")

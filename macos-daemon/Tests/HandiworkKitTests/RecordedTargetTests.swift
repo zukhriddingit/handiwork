@@ -810,6 +810,105 @@ struct LiveWordsTests {
         }
     }
 
+    @Test("a page that answers slowly is read again until it can have caught up, and then its row counts")
+    func slowPage() async {
+        // Each case: how long each read takes (the last one repeats), when the list is sorted, what a
+        // click with Space and one without it do (nil: pressed), and by when that is decided.
+        let moved = ActuationOutcome.aborted(.targetMoved)
+        let cases: [(reads: [TimeInterval], sorted: TimeInterval, space: ActuationOutcome?, other: ActuationOutcome?, by: TimeInterval)] = [
+            ([0.02], .infinity, nil, nil, 0.8),           // the usual page
+            ([0.7, 0.02], .infinity, nil, nil, 1.6),      // slow once, nothing moved
+            ([0.7, 0.02], 1.0, moved, moved, 1.6),        // sorted after the slow read (space-10)
+            ([0.02, 0.7, 0.02], 1.0, moved, moved, 1.8),  // slow only at the second read
+            ([0.02, 0.7, 0.02], .infinity, nil, nil, 1.8),
+            ([0.02], 0.0, moved, moved, 0.1),             // moved during the glide: refused at once
+            ([0.15], .infinity, nil, nil, 1.1),           // long to read each time, not behind
+            ([0.3], 0.5, moved, moved, 1.2),              // moved: no more waiting
+            ([0.7], .infinity, moved, nil, 2.3),          // slow to the end
+        ]
+        for (i, c) in cases.enumerated() {
+            for approved in [true, false] {
+                for button in [true, false] {  // the row's own words, or an "Open" like every row's
+                    let probe = FakeProbe(cursor: CGPoint(x: 0, y: 0))
+                    let clock = TestClock(), start = ContinuousClock.now
+                    var config = InputActuator.Config()
+                    config.pressNow = { start + .seconds(clock.now()) }
+                    config.pressTick = { clock.advance($0) }
+                    @Sendable func item(_ row: String) -> InputFocus {
+                        button ? InputFocus(pid: 1, window: "window" as CFString, field: row as CFString, recordable: true,
+                                            name: "Open", role: "AXButton", inWebArea: true, editable: false,
+                                            row: row as CFString, rowWords: [row])
+                            : Self.web("Archive \(row)")
+                    }
+                    probe.onPointRead = { n in
+                        let row = clock.now() >= c.sorted ? "INV-10420" : "INV-1042"
+                        clock.advance(c.reads[min(n, c.reads.count) - 1])
+                        return item(row)
+                    }
+                    let step = ExecuteStepPayload(planID: "p", stepID: "s", action: .click, x: 600, y: 0)
+                    let poster = RecordingPoster(probe: probe)
+                    let r = await InputActuator(poster: poster, probe: probe, config: config)
+                        .perform(step, press: PressJudgement(judged: item("INV-1042"), approved: approved, pid: 1))
+                    let expected = approved ? c.space : c.other
+                    let pressed = poster.events.contains { if case .mouseDown = $0 { true } else { false } }
+                    let name: Comment = "case \(i) approved \(approved) button \(button)"
+                    #expect(pressed == (expected == nil), name)
+                    if let expected { #expect(r == expected, name) }
+                    #expect(clock.now() <= c.by, name)
+                }
+            }
+        }
+    }
+
+    @Test("after Space, and on a busy Mac, a page gets longer to show what the pointer's arrival set off")
+    func hungPage() async {
+        for (approved, busy) in [(true, false), (false, true), (false, false)] {
+            let probe = FakeProbe(cursor: CGPoint(x: 0, y: 0))
+            let clock = TestClock(), start = ContinuousClock.now
+            var config = InputActuator.Config()
+            config.pressNow = { start + .seconds(clock.now()) }
+            config.pressTick = { clock.advance($0) }
+            config.busy = { busy }
+            // Every read is quick, but the page hangs and its list moves only after 350 ms.
+            probe.onPointRead = { _ in
+                clock.advance(0.02)
+                return Self.web(clock.now() >= 0.35 ? "Archive INV-10420" : "Archive INV-1042")
+            }
+            let step = ExecuteStepPayload(planID: "p", stepID: "s", action: .click, x: 600, y: 0)
+            let r = await InputActuator(poster: RecordingPoster(probe: probe), probe: probe, config: config)
+                .perform(step, press: PressJudgement(judged: Self.web("Archive INV-1042"), approved: approved, pid: 1))
+            #expect((r == .aborted(.targetMoved)) == (approved || busy))
+            #expect(clock.now() < (approved || busy ? 0.6 : 0.15))  // an ordinary click stays fast
+        }
+    }
+
+    @Test("the wait for a slow page ends before the step's own deadline")
+    func slowPageDeadline() async {
+        // How long each read takes and what is left of the step when the pointer arrives.
+        let cases: [(reads: [TimeInterval], left: TimeInterval)] = [([0.3], 1), ([0.35], 0.85), ([0.6], 0.9), ([0.02], 0.4)]
+        for c in cases {
+            for (approved, busy) in [(true, false), (false, true), (false, false)] {
+                let probe = FakeProbe(cursor: CGPoint(x: 0, y: 0))
+                let clock = TestClock(), start = ContinuousClock.now, begin = clock.now()
+                var config = InputActuator.Config()
+                config.pressNow = { start + .seconds(clock.now()) }
+                config.pressTick = { clock.advance($0) }
+                config.busy = { busy }
+                probe.onPointRead = { n in
+                    clock.advance(c.reads[min(n, c.reads.count) - 1])
+                    return Self.web("Archive INV-1042")
+                }
+                var press = PressJudgement(judged: Self.web("Archive INV-1042"), approved: approved, pid: 1)
+                press.timing = StepTiming(clock)
+                press.actBy = begin + c.left
+                let step = ExecuteStepPayload(planID: "p", stepID: "s", action: .click, x: 600, y: 0)
+                let r = await InputActuator(poster: RecordingPoster(probe: probe), probe: probe, config: config).perform(step, press: press)
+                #expect(clock.now() - begin < c.left, "reads \(c.reads) left \(c.left)")
+                #expect((r == .aborted(.targetMoved)) == approved, "reads \(c.reads) left \(c.left)")
+            }
+        }
+    }
+
     @Test("a hand on the mouse while the press is judged stops it before any key goes down")
     func takeoverDuringPressCheck() async {
         for web in [false, true] {

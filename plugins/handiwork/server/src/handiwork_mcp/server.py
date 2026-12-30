@@ -93,6 +93,8 @@ ERROR_HINTS = {
     "DROP_REFUSED": "Handiwork cancelled a drag at the drop instead of releasing it: it could not confirm "
     "the drop spot was safe, so nothing was dropped. "
     "Call observe to check the app's state before retrying.",
+    "GESTURE_CHANGED": "The thing to click moved or changed after the plan was approved (for example a list "
+    "was sorted), so Handiwork did not click it. Call observe to check the app's state before retrying.",
     "EFFECT_CHANGED": "A drag ran but changed something other than what it changed when the task was "
     "learned (for example it trimmed a clip instead of adding a fade), so Handiwork stopped and did not "
     "save the repair. The last step's change is still in the app: call observe, ask the user whether to "

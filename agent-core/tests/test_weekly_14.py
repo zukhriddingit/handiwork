@@ -63,6 +63,8 @@ def test_filed_groups(client, observation, week, delay, monkeypatch):
     expected = ["s5", "s9", "s10"] + ["s17", "s18"][:delay] + ["s27"]
 
     class Weekly(Daemon):
+        looks = []
+
         def snapshot(self):
             if self.stage < 3:
                 view = (trim, baseline, ring)[self.stage]
@@ -72,12 +74,15 @@ def test_filed_groups(client, observation, week, delay, monkeypatch):
                 tree[:] = [n for n in tree if n.get("title") != "search"]
             else:
                 view = goal
-            self.identity = str(uuid4())
-            return self.obs | view | dict(observation_id=self.identity, captured_pid=321)
+            identity = str(uuid4())
+            self.looks.append(identity)
+            return self.obs | view | dict(observation_id=identity, captured_pid=321)
 
         def act(self, p):
             assert p["step_id"] == expected[self.stage]
-            assert p["observation_id"] == self.identity
+            # A click is sent on the look it was approved on: the daemon refuses the look after the
+            # approval, which has no window image.
+            assert p["observation_id"] == self.looks[-2 if p["action"] == "click" else -1]
             self.stage += 1
             return True
 

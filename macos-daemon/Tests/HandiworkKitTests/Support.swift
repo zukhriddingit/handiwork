@@ -164,6 +164,8 @@ final class FakeProbe: PhysicalInputProbe, @unchecked Sendable {
         get { lock.withLock { _onReturnTarget } }
         set { lock.withLock { _onReturnTarget = newValue } }
     }
+    var rowGone = false
+    func rowStillShown(_ focus: InputFocus) -> Bool { !rowGone }
     func returnTarget(_ focus: InputFocus?) -> InputFocus? {
         onReturnTarget?()
         guard var focus, let button = defaultButtonOnReturn else { return focus }

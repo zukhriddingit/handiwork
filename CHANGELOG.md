@@ -2,6 +2,14 @@
 
 All notable changes to Handiwork. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- A click could open the wrong row when a list was sorted between your approval and the click, for example invoice INV-10420 instead of INV-1042. Handiwork now looks once more after approval, and again just before it presses. If it sees that the row moved, it does not click. If a web page answers slowly, it waits and looks again, and a click you approved with Space is not sent when the page cannot be checked in time. A page that freezes for longer than this wait, and then sorts just as the click arrives, can still get past the check. After a stopped click, a replay finds the row by what it says and previews it again under the same approval rules, without a model call.
+- A saved task that clicks a button every row has, such as "Open", now finds its row by the row's own words and not by its position. This also covers web pages that draw their rows with plain boxes, as long as the row can be told from the layout. If no row or more than one row matches, the replay does not guess.
+- When a saved task runs with another search value, it takes the only result, the one the task names, or the first if the task says so. With several results and nothing to choose by, it no longer opens whichever is in the old position.
+- Tasks saved before this version use the row that the task's own words name, such as "Open invoice INV-1042". If they name none, they keep using the position until they are learned again.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

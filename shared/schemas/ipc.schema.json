@@ -770,9 +770,10 @@
             "NOT_TRUSTED",
             "DESTRUCTIVE_NOT_CONFIRMED",
             "BAD_REQUEST",
-            "DROP_REFUSED"
+            "DROP_REFUSED",
+            "GESTURE_CHANGED"
           ],
-          "description": "USER_ABORT: the user took over (cursor moved, Esc) or the focus or front app changed; the plan is aborted. DROP_REFUSED: only for a drag, after the press: the daemon could not prove the release safe (nothing changed at the drop and no hand on the mouse), cancelled the drag and released at the grip. It refuses this step only; the plan's session has ended, and no user_confirm_plan follows."
+          "description": "USER_ABORT: the user took over (cursor moved, Esc) or the focus or front app changed; the plan is aborted. DROP_REFUSED: only for a drag, after the press: the daemon could not prove the release safe (nothing changed at the drop and no hand on the mouse), cancelled the drag and released at the grip. It refuses this step only; the plan's session has ended, and no user_confirm_plan follows. GESTURE_CHANGED: only for a click, before the press: another row of the list, or another item of the page, came under the target while the pointer moved. Nothing was pressed; the plan's session has ended, as for DROP_REFUSED."
         },
         "post_ax_hash": {
           "type": [

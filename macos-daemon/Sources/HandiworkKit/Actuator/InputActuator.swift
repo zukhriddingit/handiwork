@@ -66,6 +66,8 @@ public protocol PhysicalInputProbe: Sendable {
     /// Opens the menu-bar title at `point` through accessibility when its title matches the
     /// approved step's label. False for anything else (the caller clicks).
     func pressMenuItem(at point: CGPoint, label: String) -> Bool
+    /// The row the element was in still exists (a page may have drawn its list anew).
+    func rowStillShown(_ focus: InputFocus) -> Bool
 }
 
 extension PhysicalInputProbe {
@@ -80,6 +82,15 @@ extension PhysicalInputProbe {
     public func dropText(_ drop: InputFocus, at point: CGPoint, within limit: Duration) -> DropText? { nil }
     public func pressMenuItem(at point: CGPoint, label: String) -> Bool { false }
     public func returnTarget(_ focus: InputFocus?) -> InputFocus? { focus }
+    public func rowStillShown(_ focus: InputFocus) -> Bool { true }
+
+    /// `focus(at:)` for a click: once more, with more time, when a page was too slow to be read whole.
+    /// Without it nothing tells one row from another (a busy Mac: 61 ms, and the wrong invoice opened).
+    func wholeFocus(at point: CGPoint) -> InputFocus? {
+        let quick = focus(at: point)
+        guard quick?.unfinished == true, latch.abort == nil else { return quick }
+        return focus(at: point, within: .milliseconds(150)) ?? quick
+    }
 }
 
 /// Does a menu item's title name the step the user approved? ("New Folder" for "New Folder",
@@ -111,6 +122,10 @@ public enum AbortReason: Sendable, Equatable {
     /// was cancelled. Reported as DROP_REFUSED, a refusal of this step, never as the user's abort
     /// (hw-weekly-26).
     case dropRefused
+    /// Another row of a list, or another item of a page, came under a click's point on the way: the
+    /// list was sorted. Nothing was pressed. Reported as GESTURE_CHANGED, a refusal of this step: the
+    /// core looks for the row again and asks for approval again.
+    case targetMoved
 }
 
 /// What was judged under a click's point before the glide (`DaemonCore`), judged again just before
@@ -135,6 +150,7 @@ public struct PressJudgement: Sendable {
     }
 
     public static let consequentialRefusal = "a consequential element came under the target"
+    public static let movedRefusal = "another row or item came under the target"
 
     /// Why the element under the point now may not be pressed, or nil.
     public func refusal(_ now: InputFocus?) -> String? {
@@ -152,12 +168,76 @@ public struct PressJudgement: Sendable {
         }
         // A page's hit test answers at another depth from one moment to the next (fix49-check-1,
         // Chrome: the "Downloads" item, then a blank group at the same point; 33 clicks refused).
-        // There, what came up is held to the app, the window and Space only.
-        if judged.inWebArea || now.inWebArea { return nil }
+        // There, what came up is held to the app, the window, Space, its row (`movedRow`), and to
+        // its words when both answers came from the same depth: a list sorted during the glide put
+        // the link INV-10420 under a click approved for INV-1042. The very same element may count
+        // down or change its label.
+        if judged.inWebArea || now.inWebArea {
+            let sameDepth = now.role == judged.role && now.judgedRole == judged.judgedRole
+            if sameDepth, !CFEqual(now.field, judged.field), !judged.said.isEmpty, !now.said.isEmpty, judged.said != now.said {
+                return Self.movedRefusal
+            }
+            // From another depth (the page, then the link itself), or in an element the page used
+            // again, the same kind of control must share its words: a link's name holds its text's.
+            let same = CFEqual(now.field, judged.field)
+            let (a, b) = (Self.named(judged.said, counting: same), Self.named(now.said, counting: same))
+            let sameKind = (now.judgedRole ?? now.role) == (judged.judgedRole ?? judged.role)
+            return sameKind && !a.isEmpty && !b.isEmpty && !a.isSubset(of: b) && !b.isSubset(of: a) ? Self.movedRefusal : nil
+        }
         if now.role != judged.role || (!now.name.isEmpty && !judged.name.isEmpty && now.name != judged.name) {
             return "another element came under the target"
         }
         return nil
+    }
+
+    /// The words of a name. One element may count (`counting`): a "4" after a "5" is no other name.
+    static func named(_ said: String, counting: Bool) -> Set<Substring> {
+        Set(said.split(whereSeparator: \.isWhitespace).filter { word in
+            !counting || word.contains(where: \.isLetter) || word.filter(\.isNumber).count > 2
+        })
+    }
+
+    /// Another row of a table or list is under the point now: every row can have the same "Open".
+    /// `stillShown` says whether the judged row still exists: when it does, another one is another
+    /// row. A page may also draw its list anew, or put new words into the same rows, so then the
+    /// words decide. An amount may change in a row that has a name, unless the person approved the
+    /// row with Space.
+    public func movedRow(_ now: InputFocus?, stillShown: (InputFocus) -> Bool) -> Bool {
+        guard let judged, let now else { return false }
+        // The page was still too slow to tell: Space approved a row, not a place.
+        if approved, judged.unfinished || now.unfinished { return true }
+        guard let a = judged.row else { return false }
+        // Something that lies over the row now is not what Space approved.
+        guard let b = now.row else { return approved && !now.said.isEmpty }
+        let same = CFEqual(a, b)
+        if !same, stillShown(judged) { return true }
+        guard !judged.rowWords.isEmpty, !now.rowWords.isEmpty else {
+            // The words cannot tell. What Space approved is then only the very same row.
+            return approved && (!same || !judged.rowWords.isEmpty)
+        }
+        // Under the pointer a mail's date makes room for its buttons.
+        let lasting = judged.rowWords.filter {
+            let word = RowText.unmarked($0)
+            return !Self.passing(word) && !(same && Self.date(word))
+        }
+        let named = lasting.filter { !Self.amount(RowText.unmarked($0)) && !judged.said.contains(RowText.unmarked($0)) }
+        return !(approved || named.isEmpty ? lasting : named).isSubset(of: now.rowWords)
+    }
+
+    static func date(_ word: String) -> Bool {
+        word.range(of: #"^(\w{3,9}\.? \d{1,2}(, \d{4})?|\d{1,2} \w{3,9}\.?( \d{4})?|\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4})(,? (at )?\d{1,2}:\d{2}(:\d{2})?(\s?[AaPp]\.?[Mm]\.?)?)?$"#,
+                   options: .regularExpression) != nil
+    }
+
+    /// "$23.80", "190.14", "+0.3%": a price goes up and down in the same row. "#1042" does not.
+    static func amount(_ word: String) -> Bool {
+        word.range(of: #"^[-+]?([$€£¥]\s?[\d.,]+|[\d,]+\.\d+)\s?%?$"#, options: .regularExpression) != nil
+    }
+
+    /// "3 min ago", "10:42" and "45%" say when a row was read, not which row it is (the core's `PASSING`).
+    static func passing(_ word: String) -> Bool {
+        word.range(of: #"\bago$|^just now$|^(today|yesterday)\b|^\d{1,2}:\d{2}(:\d{2})?(\s?[ap]\.?m\.?)?$|^\d+([.,]\d+)?\s?(%|bytes|[kmgt]b)$"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
     }
 }
 
@@ -338,6 +418,19 @@ public actor InputActuator {
         /// 60 ms after it happened (measured in the guest), so a dialog that a page opened as the
         /// pointer came near was pressed when read at once (fifth Gemini review, live).
         public var webSettle: TimeInterval = 0.08
+        /// The same after the person's Space, and on a busy Mac. A page that hung for 300 ms sorted
+        /// its list and took the click in one go (stress-13, twice), while Chrome kept answering
+        /// from its older copy of the page: only time shows that. A longer hang still gets through.
+        public var webSettleLong: TimeInterval = 0.5
+        public var busy: @Sendable () -> Bool = { false }
+        /// A read of a web target that takes longer than this says the page is behind: what the
+        /// pointer's arrival set off may not have happened yet (a busy Mac: 785 ms, and a list sorted
+        /// under an approved Delete). It is read again after a pause, until a read is quick or began
+        /// `webLag` times its own length after the arrival (a page that is just long to read), and
+        /// no read begins later than `webWait` after the arrival.
+        public var webSlow: TimeInterval = 0.1
+        public var webLag = 4
+        public var webWait: TimeInterval = 2
         /// Max UTF-16 units per synthetic key event when typing text.
         public var typeChunk: Int = 16
         public var scrollChunk: Int32 = 40
@@ -346,6 +439,12 @@ public actor InputActuator {
         /// it: a diagonal path would cross other menu titles and macOS would switch the open menu.
         public var menuBarBottom: (@Sendable (CGPoint) -> CGFloat?)?
         public init() {}
+
+        /// More than three programs waiting per processor core, over the last minute.
+        public static let systemBusy: @Sendable () -> Bool = {
+            var load = 0.0
+            return getloadavg(&load, 1) == 1 && load > 3 * Double(ProcessInfo.processInfo.activeProcessorCount)
+        }
 
         /// The real displays' menu bars; 38 points covers the taller bar on notched screens.
         public static let systemMenuBarBottom: @Sendable (CGPoint) -> CGFloat? = { point in
@@ -423,11 +522,15 @@ public actor InputActuator {
                     }
                     return ok
                 }
+                let reserve = step.action == .drag
+                    ? Duration.milliseconds(Drag.requiredMs(hold: step.holdMs ?? Drag.holdMs, duration: step.durationMs ?? Drag.durationMs))
+                    : .zero
                 // Judged before the modifier keys go down: the reads may take a moment, and no key is
                 // held meanwhile (fourth Gemini review). The kill switch is checked again below.
-                if let press, let refused = await pressRefusal(press, at: target) {
+                if let press, let refused = await pressRefusal(press, at: target, reserve: reserve) {
                     HandiworkLog.info("click refused at the press: \(refused)")
-                    return .aborted(refused.hasPrefix(PressJudgement.consequentialRefusal) ? .consequential : .focusChanged)
+                    return .aborted(refused.hasPrefix(PressJudgement.consequentialRefusal) ? .consequential
+                                    : refused.hasPrefix(PressJudgement.movedRefusal) ? .targetMoved : .focusChanged)
                 }
                 var judgedDrop: (InputFocus, DragBaseline)?
                 if step.action == .drag {
@@ -695,7 +798,8 @@ public actor InputActuator {
 
     /// The element under the target judged again just before the press (`PressJudgement`). An
     /// unreadable hit test is read again for a moment, as before the glide.
-    private func pressRefusal(_ press: PressJudgement, at target: CGPoint) async -> String? {
+    /// `reserve` is what the gesture itself still needs before the step's deadline.
+    private func pressRefusal(_ press: PressJudgement, at target: CGPoint, reserve: Duration = .zero) async -> String? {
         let nowAtPress = config.pressNow
         let arrived = nowAtPress()
         func waitForTick() async {
@@ -704,33 +808,73 @@ public actor InputActuator {
         }
         // Nil after a takeover: the caller's kill-switch check stops the press.
         func read() async -> InputFocus? {
-            var now = probe.focus(at: target)
+            var now = probe.wholeFocus(at: target)
             let until = nowAtPress() + .milliseconds(200)
             while now == nil, press.pid != nil || press.judged != nil, nowAtPress() < until, check(expected: target) == nil {
                 await waitForTick()
                 // A takeover during the tick: no further read (seventh Gemini review).
                 if check(expected: target) != nil { break }
-                now = probe.focus(at: target)
+                now = probe.wholeFocus(at: target)
             }
             return now
         }
-        var now = await read()
+        typealias Reading = (now: InputFocus?, began: ContinuousClock.Instant, took: Duration)
+        func timedRead() async -> Reading {
+            let began = nowAtPress()
+            let now = await read()
+            return (now, began, nowAtPress() - began)
+        }
+        func verdict(_ now: InputFocus?) -> String? {
+            press.refusal(now) ?? (press.movedRow(now, stillShown: probe.rowStillShown) ? PressJudgement.movedRefusal : nil)
+        }
+        let slow = Duration.seconds(config.webSlow), settle = Duration.seconds(config.webSettle)
+        /// This read may still show the page as it was before the pointer arrived.
+        func behind(_ r: Reading) -> Bool { r.took > slow && r.began - arrived < r.took * config.webLag }
+        func pause(_ r: Reading) -> Duration { min(max(settle, r.took), .milliseconds(500)) }
+        var last = await timedRead()
         // A takeover during a slow first read: no second read (sixth Gemini review).
         if check(expected: target) != nil { return nil }
-        if press.refusal(now) == nil, now?.inWebArea == true || press.judged?.inWebArea == true, config.webSettle > 0 {
-            // Wait out the page's accessibility lag at the target, under the kill switch, and read
-            // again: what the pointer's arrival set off is in the tree by then.
-            let settled = arrived + .milliseconds(Int(config.webSettle * 1000))
-            while nowAtPress() < settled {
-                if check(expected: target) != nil { return nil }
-                await waitForTick()
-            }
-            if check(expected: target) != nil { return nil }
-            now = await read()
+        let web = last.now?.inWebArea == true || press.judged?.inWebArea == true
+        /// Refused for good. A reading cut short only says that this one was too slow.
+        func settled(_ now: InputFocus?) -> Bool {
+            press.refusal(now) != nil || (verdict(now) != nil && (now?.unfinished != true || press.judged?.unfinished == true))
         }
+        var hurried = false
+        if web, config.webSettle > 0, !settled(last.now) {
+            // Wait out the page's accessibility lag at the target, under the kill switch, and read
+            // again: what the pointer's arrival set off is in the tree by then. A page that answered
+            // slowly gets as long again. No read begins that the step's own deadline has no room for.
+            var deadline: ContinuousClock.Instant?
+            if let actBy = press.actBy, let clock = press.timing?.clock {
+                deadline = nowAtPress() + .seconds(actBy - clock.now() - 0.2) - reserve
+            }
+            let long = press.approved || config.busy()
+            var next = arrived + (long ? max(settle, .seconds(config.webSettleLong)) : settle)
+            if last.took > slow { next = max(next, nowAtPress() + pause(last)) }
+            repeat {
+                if let deadline, next + last.took > deadline {
+                    hurried = true
+                    next = deadline - last.took
+                    if next < nowAtPress() { break }
+                }
+                while nowAtPress() < next {
+                    if check(expected: target) != nil { return nil }
+                    await waitForTick()
+                }
+                if check(expected: target) != nil { return nil }
+                last = await timedRead()
+                if check(expected: target) != nil { return nil }
+                next = nowAtPress() + pause(last)
+            } while !hurried && behind(last) && !settled(last.now) && next <= arrived + .seconds(config.webWait)
+        }
+        let now = last.now
         // A takeover meanwhile is reported as the person's, not as what could not be read.
         if check(expected: target) != nil { return nil }
-        return press.refusal(now).map { "\($0) [\(now?.summary ?? "unreadable")], judged [\(press.judged?.summary ?? "unreadable")]" }
+        var refusal = verdict(now)
+        // Space approved this very item, and a page still behind, or a wait cut
+        // short by the deadline, cannot say that it is there.
+        if refusal == nil, web, press.approved, hurried || behind(last) { refusal = PressJudgement.movedRefusal }
+        return refusal.map { "\($0) [\(now?.summary ?? "unreadable")], judged [\(press.judged?.summary ?? "unreadable")]" }
     }
 
     /// Until then the polled Esc state may still be Handiwork's own Escape step.

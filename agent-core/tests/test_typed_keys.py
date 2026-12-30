@@ -1133,6 +1133,10 @@ class Recording:
     async def halo(self, state):
         return None
 
+    async def observe(self, include):
+        """The look a click takes after its approval: nothing changed."""
+        return copy.deepcopy(self.run.obs)
+
 
 async def test_a_step_learned_as_destructive_is_never_sent_below_that():
     from test_runner_gate import pure_run

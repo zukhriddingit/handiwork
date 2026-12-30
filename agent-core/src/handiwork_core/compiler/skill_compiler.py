@@ -65,6 +65,7 @@ from handiwork_core.grounding.hybrid_grounder import (
     visible_nodes,
     window,
 )
+from handiwork_core.grounding.list_rows import named_alone, row_words, without_copies
 from handiwork_core.grounding.ruler import detect_rulers, parse_label
 from handiwork_core.observation import named, native_window
 
@@ -652,6 +653,29 @@ def local_icon(obs, node):
 def relative_frame(obs, node):
     box, frame = node["frame"], window(obs)
     return [box["x"] - frame["x"], box["y"] - frame["y"], box["w"], box["h"]]
+
+
+def learn_row(context, step, entry):
+    """Keep what tells a clicked control's row from the others of its list. "Open" is in every
+    row of an invoice list, and its index is another invoice once the list is sorted."""
+    rows = context.setdefault("list_rows", {})
+    rows.pop(step["step_id"], None)
+    selector = step.get("ax_selector")
+    if step["action"] in {"click", "double_click", "right_click"} and selector:
+        node = match_ax_node(entry, selector)
+        if words := row_words(node, entry.observation):
+            same = without_copies(selector_candidates(selector, entry.observation), entry.observation)
+            twins = len(same) > 1 or not named_alone(node, entry.observation)
+            rows[step["step_id"]] = dict(words=words, twins=twins)
+    if not rows:
+        del context["list_rows"]
+
+
+def match_ax_node(entry, selector):
+    """The element a learned selector names in its own lesson."""
+    group = selector_candidates(selector, entry.observation)
+    index = selector.get("index") or 0
+    return group[index] if index < len(group) else None
 
 
 def learn_frame(context, step, entry):
@@ -2827,6 +2851,7 @@ def compile_trace(task_id, prompt, entries, parameters=None, source="vlm_trace",
                 )
                 context.setdefault("item_points", {})[step["step_id"]] = proof
             learn_frame(context, step, entry)
+            learn_row(context, step, entry)
         if a["action"] == "type":
             value = a.get("text")
             if value is None:

@@ -198,14 +198,15 @@ struct DropReleaseTests {
         #expect(Set(encoded.keys).isSubset(of: Set((example["payload"] as! [String: Any]).keys)))
     }
 
-    @MainActor @Test func dropRefusalIsNotAUserAbort() async {
+    @MainActor @Test(arguments: [(AbortReason.dropRefused, ExecutionErrorCode.dropRefused), (.targetMoved, .gestureChanged)])
+    func dropRefusalIsNotAUserAbort(_ refused: AbortReason, _ code: ExecutionErrorCode) async {
         let h = Harness()
         h.deliver(previewJSON(plan: "d1", autoConfirm: true, risks: [.safe]))
         #expect(await h.waitUntil { h.sink.confirms.last?.reason == .autopilot })
-        h.actuator.outcome = .aborted(.dropRefused)
+        h.actuator.outcome = .aborted(refused)
         h.deliver(stepJSON(plan: "d1", step: "s1"))
         #expect(await h.waitUntil { h.sink.results.count == 1 })
-        #expect(h.sink.results[0].errorCode == .dropRefused)
+        #expect(h.sink.results[0].errorCode == code)
         // No takeover is reported for the plan.
         #expect(!h.sink.confirms.contains { !$0.approved })
     }
