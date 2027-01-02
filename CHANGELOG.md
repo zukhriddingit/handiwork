@@ -2,7 +2,7 @@
 
 All notable changes to Handiwork. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.2.1] - 2027-01-01
+## [0.2.1] - 2027-01-02
 
 ### Fixed
 - A click could open the wrong row when a list was sorted between your approval and the click, for example invoice INV-10420 instead of INV-1042. Handiwork now looks once more after approval, and again just before it presses. If it sees that the row moved, it does not click. If a web page answers slowly, it waits and looks again, and a click you approved with Space is not sent when the page cannot be checked in time. A click that did not need Space still goes ahead. A page that freezes for longer than this wait, and then sorts just as the click arrives, can still get past the check. After a stopped click, a replay finds the row by what it says and previews it again under the same approval rules, without a model call.
