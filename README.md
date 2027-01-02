@@ -19,7 +19,7 @@ It always shows its plan on screen before it moves the pointer, and you keep the
 - **Esc** cancels a plan;
 - a step it recognizes as sending, paying or deleting waits for you to press **Space**.
 
-> **[v0.2.0 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.2.0).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
+> **[v0.2.1 alpha](https://github.com/zukhriddingit/handiwork/releases/tag/v0.2.1).** Build from source on macOS 15 or later on Apple silicon. Start with a disposable file, leave Autopilot off and read [Limits](#limits) before trying an important task.
 
 **New in Quick Prompt** · [Live](#live-window-questions-experimental) can follow a changing window. [Talk and Replay](#talk-and-replay-in-quick-prompt-experimental) let you find a saved task by voice or text and run it locally.
 
@@ -270,6 +270,7 @@ Of arm C's 78 replays, 59 made **no model call**, and the other 19 were repaired
 - **Deciding what counts as destructive is English-only.** On a Mac or a website in another language, a "Löschen" button is not recognized as delete. Keep Autopilot off there.
 - **Apps with poor accessibility support** are harder: canvases, games, some Electron apps. Handiwork falls back to the image fingerprint and stored position, and repairs with the model more often.
 - **A skill replays what it learned,** so check what it did the first few times. `handiwork skills rm ID` deletes one that learned the wrong thing.
+- **A frozen web page can still cause a wrong click.** Handiwork checks a row again just before it clicks. If the page freezes for longer than that check waits (about half a second after Space, much less otherwise), then sorts as the click arrives, the click can land on another row. Check the result before continuing.
 - **Interrupting a drag is best effort.** Handiwork sends Esc and releases the button at the starting point. An app that applies edits while dragging may keep them. Check the result before continuing.
 - **Model calls cost money.** On the benchmark, Claude Haiku 5.5 cost about a third of a cent per run. A replay that needs no repair is free; `handiwork run --no-repair` makes a replay fail instead of calling the model.
 
